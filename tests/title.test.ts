@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+import { titleFor, type TitleInputs } from "../src/server/title.js";
+import { defaultConfig, type Config } from "../src/server/config.js";
+
+const base: TitleInputs = {
+  aiTitle: null,
+  enrichedTitle: null,
+  firstPrompt: null,
+  prLink: null,
+  cwd: null,
+  sessionId: "abcdef12-3456-7890-abcd-ef1234567890",
+};
+
+const empty = { boilerplate: new Set<string>() };
+
+describe("titleFor", () => {
+  it("prefers an enricher result, then the session's own title", () => {
+    expect(titleFor({ ...base, enrichedTitle: "ENR-1 · real title", aiTitle: "generated" }, defaultConfig, empty)).toBe(
+      "ENR-1 · real title",
+    );
+    expect(titleFor({ ...base, aiTitle: "generated" }, defaultConfig, empty)).toBe("generated");
+  });
+
+  it("uses the first prompt when there is no title record", () => {
+    expect(titleFor({ ...base, firstPrompt: "Fix the flaky test\nmore detail" }, defaultConfig, empty)).toBe(
+      "Fix the flaky test",
+    );
+  });
+
+  it("skips a prompt line that opens many other sessions", () => {
+    // The generic boilerplate defence: an automated harness's preamble is identical
+    // everywhere, so it cannot identify this session.
+    const ctx = { boilerplate: new Set(["You are running as a local coding agent."]) };
+    const title = titleFor(
+      { ...base, firstPrompt: "You are running as a local coding agent.\nYour assigned issue is: ABC-1" },
+      defaultConfig,
+      ctx,
+    );
+    expect(title).toBe("Your assigned issue is: ABC-1");
+  });
+
+  it("falls through to a PR link, then the cwd, then the session id", () => {
+    expect(titleFor({ ...base, prLink: { repository: "Org/repo", number: 42 } }, defaultConfig, empty)).toBe("Org/repo#42");
+    expect(titleFor({ ...base, cwd: "/srv/task-1/workdir" }, defaultConfig, empty)).toBe("task-1");
+    expect(titleFor(base, defaultConfig, empty)).toBe("abcdef12");
+  });
+
+  it("applies a configured extractor when one matches", () => {
+    const cfg: Config = {
+      ...defaultConfig,
+      titleExtractors: [{ pattern: "ticket (?<key>[A-Z]+-\\d+)", template: "{key}" }],
+    };
+    expect(titleFor({ ...base, firstPrompt: "please handle ticket ENG-77 today" }, cfg, empty)).toBe("ENG-77");
+  });
+
+  it("truncates a very long prompt", () => {
+    const long = "x".repeat(400);
+    expect(titleFor({ ...base, firstPrompt: long }, defaultConfig, empty).length).toBeLessThanOrEqual(120);
+  });
+});

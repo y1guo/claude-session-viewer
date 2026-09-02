@@ -1,0 +1,115 @@
+import { mkdtempSync, writeFileSync, appendFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { parseFile } from "../src/server/parse.js";
+
+function tmpFile(name: string, lines: unknown[]): string {
+  const dir = mkdtempSync(join(tmpdir(), "csv-test-"));
+  const path = join(dir, name);
+  writeFileSync(path, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  return path;
+}
+
+const assistantLine = (id: string, ts: string, usage: Record<string, number>) => ({
+  type: "assistant",
+  timestamp: ts,
+  sessionId: "s1",
+  cwd: "/tmp/demo",
+  version: "2.1.0",
+  requestId: `req-${id}`,
+  message: {
+    id,
+    model: "claude-opus-5",
+    usage: {
+      input_tokens: usage["input"] ?? 0,
+      cache_read_input_tokens: usage["cacheRead"] ?? 0,
+      cache_creation_input_tokens: usage["cacheCreation"] ?? 0,
+      output_tokens: usage["output"] ?? 0,
+    },
+    stop_reason: "end_turn",
+  },
+});
+
+describe("parseFile", () => {
+  it("counts one API call per message.id, not per line", () => {
+    // A single response is written once per content block, each repeating the full usage.
+    const path = tmpFile("dupe.jsonl", [
+      assistantLine("msg-1", "2026-09-01T10:00:00.000Z", { input: 5, cacheRead: 100, cacheCreation: 20, output: 30 }),
+      assistantLine("msg-1", "2026-09-01T10:00:01.000Z", { input: 5, cacheRead: 100, cacheCreation: 20, output: 30 }),
+      assistantLine("msg-1", "2026-09-01T10:00:02.000Z", { input: 5, cacheRead: 100, cacheCreation: 20, output: 30 }),
+      assistantLine("msg-2", "2026-09-01T10:00:03.000Z", { input: 5, cacheRead: 200, cacheCreation: 0, output: 10 }),
+    ]);
+    const delta = parseFile(path, 0, null, 300);
+    expect(delta.requests).toHaveLength(2);
+    expect(delta.requests.reduce((n, r) => n + r.outputTokens, 0)).toBe(40);
+  });
+
+  it("computes context tokens as input + cache_read + cache_creation", () => {
+    const path = tmpFile("ctx.jsonl", [
+      assistantLine("m1", "2026-09-01T10:00:00.000Z", { input: 2, cacheRead: 26371, cacheCreation: 13277, output: 379 }),
+    ]);
+    const delta = parseFile(path, 0, null, 300);
+    expect(delta.requests[0]!.contextTokens).toBe(2 + 26371 + 13277);
+  });
+
+  it("counts sdk prompts as user turns and ignores tool-result records", () => {
+    const path = tmpFile("turns.jsonl", [
+      { type: "user", timestamp: "2026-09-01T10:00:00.000Z", promptSource: "sdk", message: { content: "do the thing" } },
+      { type: "user", timestamp: "2026-09-01T10:00:01.000Z", message: { content: [{ type: "text", text: "tool result" }] } },
+      { type: "user", timestamp: "2026-09-01T10:00:02.000Z", promptSource: "typed", message: { content: "again" } },
+    ]);
+    const delta = parseFile(path, 0, null, 300);
+    expect(delta.userTurns).toBe(2);
+    expect(delta.firstPrompt).toBe("do the thing");
+  });
+
+  it("resumes from a byte offset without double counting", () => {
+    const path = tmpFile("resume.jsonl", [assistantLine("m1", "2026-09-01T10:00:00.000Z", { output: 5 })]);
+    const first = parseFile(path, 0, null, 300);
+    expect(first.requests).toHaveLength(1);
+
+    appendFileSync(path, JSON.stringify(assistantLine("m2", "2026-09-01T10:00:10.000Z", { output: 7 })) + "\n");
+    const second = parseFile(path, first.bytesParsed, first.lastTs, 300);
+    expect(second.requests).toHaveLength(1);
+    expect(second.requests[0]!.messageId).toBe("m2");
+  });
+
+  it("stops at the last complete line when a record is half-written", () => {
+    const path = tmpFile("partial.jsonl", [assistantLine("m1", "2026-09-01T10:00:00.000Z", { output: 1 })]);
+    appendFileSync(path, '{"type":"assistant","message":{"id":"m2"');
+    const delta = parseFile(path, 0, null, 300);
+    expect(delta.requests).toHaveLength(1);
+
+    // Completing the line makes it visible on the next pass, exactly once.
+    appendFileSync(path, ',"model":"m"},"timestamp":"2026-09-01T10:00:05.000Z"}\n');
+    const next = parseFile(path, delta.bytesParsed, delta.lastTs, 300);
+    expect(next.requests.map((r) => r.messageId)).toEqual(["m2"]);
+  });
+
+  it("counts only gaps under the active threshold as active time", () => {
+    const path = tmpFile("active.jsonl", [
+      assistantLine("m1", "2026-09-01T10:00:00.000Z", {}),
+      assistantLine("m2", "2026-09-01T10:00:30.000Z", {}), // +30s, counted
+      assistantLine("m3", "2026-09-01T12:00:00.000Z", {}), // ~2h idle, not counted
+      assistantLine("m4", "2026-09-01T12:00:10.000Z", {}), // +10s, counted
+    ]);
+    const delta = parseFile(path, 0, null, 300);
+    expect(Math.round(delta.activeSecondsDelta)).toBe(40);
+  });
+
+  it("survives a corrupt line", () => {
+    const dir = mkdtempSync(join(tmpdir(), "csv-test-"));
+    const path = join(dir, "corrupt.jsonl");
+    writeFileSync(
+      path,
+      [
+        JSON.stringify(assistantLine("m1", "2026-09-01T10:00:00.000Z", { output: 1 })),
+        "{not json at all",
+        JSON.stringify(assistantLine("m2", "2026-09-01T10:00:01.000Z", { output: 2 })),
+      ].join("\n") + "\n",
+    );
+    const delta = parseFile(path, 0, null, 300);
+    expect(delta.requests).toHaveLength(2);
+  });
+});

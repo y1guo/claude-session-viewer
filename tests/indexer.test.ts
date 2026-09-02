@@ -1,0 +1,287 @@
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, utimesSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { openDb, recomputeBoilerplate, getBoilerplate, type DB } from "../src/server/db.js";
+import { indexOnce, indexSessions } from "../src/server/indexer.js";
+import { defaultConfig } from "../src/server/config.js";
+
+let root: string;
+let db: DB;
+
+const env = process.env;
+
+function line(o: unknown): string {
+  return JSON.stringify(o) + "\n";
+}
+
+function userTurn(sessionId: string, ts: string, text: string, promptSource: string | null = "typed") {
+  return {
+    type: "user",
+    timestamp: ts,
+    sessionId,
+    cwd: "/srv/demo-repo",
+    ...(promptSource ? { promptSource } : {}),
+    message: { content: text },
+  };
+}
+
+function assistant(sessionId: string, id: string, ts: string, ctx: number, output = 10) {
+  return {
+    type: "assistant",
+    timestamp: ts,
+    sessionId,
+    cwd: `/srv/demo-repo`,
+    message: {
+      id,
+      model: "claude-opus-5",
+      usage: { input_tokens: 1, cache_read_input_tokens: ctx - 1, cache_creation_input_tokens: 0, output_tokens: output },
+    },
+  };
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "csv-idx-"));
+  mkdirSync(join(root, "projects", "-srv-demo-repo"), { recursive: true });
+  env["CLAUDE_DIR"] = root;
+  db = openDb(join(root, "index.db"));
+});
+
+afterEach(() => {
+  db.close();
+  rmSync(root, { recursive: true, force: true });
+  delete env["CLAUDE_DIR"];
+});
+
+const projectDir = () => join(root, "projects", "-srv-demo-repo");
+
+describe("indexOnce", () => {
+  it("indexes a session and its subagents, keeping own and rollup totals distinct", () => {
+    const sessionId = "sess-1";
+    writeFileSync(
+      join(projectDir(), `${sessionId}.jsonl`),
+      line({ type: "user", timestamp: "2026-09-01T10:00:00.000Z", sessionId, cwd: "/srv/demo-repo", promptSource: "typed", message: { content: "hello" } }) +
+        line(assistant(sessionId, "m1", "2026-09-01T10:00:01.000Z", 1000)) +
+        line(assistant(sessionId, "m1", "2026-09-01T10:00:02.000Z", 1000)) + // duplicate block
+        line(assistant(sessionId, "m2", "2026-09-01T10:00:03.000Z", 5000)),
+    );
+
+    const agentDir = join(projectDir(), sessionId, "subagents");
+    mkdirSync(agentDir, { recursive: true });
+    writeFileSync(
+      join(agentDir, "agent-aaa.jsonl"),
+      line(assistant(sessionId, "a1", "2026-09-01T10:00:04.000Z", 900)),
+    );
+    writeFileSync(
+      join(agentDir, "agent-aaa.meta.json"),
+      JSON.stringify({ agentType: "Explore", description: "look around", spawnDepth: 1 }),
+    );
+
+    indexOnce(db, defaultConfig);
+
+    const row = db.prepare("SELECT * FROM session WHERE session_id = ?").get(sessionId) as Record<string, number | string>;
+    expect(row["api_calls"]).toBe(2); // deduped, subagent excluded
+    expect(row["peak_context"]).toBe(5000);
+    expect(row["user_turns"]).toBe(1);
+    expect(row["rollup_calls"]).toBe(3); // includes the subagent
+    expect(row["agent_count"]).toBe(1);
+    expect(row["project_group"]).toBe("demo-repo");
+
+    const agent = db.prepare("SELECT * FROM agent WHERE agent_id = ?").get("aaa") as Record<string, unknown>;
+    expect(agent["agent_type"]).toBe("Explore");
+    expect(agent["api_calls"]).toBe(1);
+  });
+
+  it("picks up appended records without re-counting old ones", () => {
+    const sessionId = "sess-2";
+    const path = join(projectDir(), `${sessionId}.jsonl`);
+    writeFileSync(path, line(assistant(sessionId, "m1", "2026-09-01T10:00:00.000Z", 100)));
+    indexOnce(db, defaultConfig);
+
+    appendFileSync(path, line(assistant(sessionId, "m2", "2026-09-01T10:00:05.000Z", 200)));
+    const second = indexOnce(db, defaultConfig);
+    expect(second.parsed).toBe(1);
+
+    const row = db.prepare("SELECT api_calls, peak_context FROM session WHERE session_id = ?").get(sessionId) as {
+      api_calls: number;
+      peak_context: number;
+    };
+    expect(row.api_calls).toBe(2);
+    expect(row.peak_context).toBe(200);
+  });
+
+  it("skips unchanged files on a repeat pass", () => {
+    writeFileSync(join(projectDir(), "sess-3.jsonl"), line(assistant("sess-3", "m1", "2026-09-01T10:00:00.000Z", 10)));
+    indexOnce(db, defaultConfig);
+    expect(indexOnce(db, defaultConfig).parsed).toBe(0);
+  });
+
+  it("prunes a session whose transcript is deleted", () => {
+    const path = join(projectDir(), "sess-4.jsonl");
+    writeFileSync(path, line(assistant("sess-4", "m1", "2026-09-01T10:00:00.000Z", 10)));
+    indexOnce(db, defaultConfig);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM session").get()).toEqual({ n: 1 });
+
+    rmSync(path);
+    const result = indexOnce(db, defaultConfig);
+    expect(result.removed).toBe(1);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM session").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM request").get()).toEqual({ n: 0 });
+  });
+
+  it("resets accumulated turns and active time when a transcript is rewritten", () => {
+    // forgetFile clears request rows, but user_turns / active_seconds are accumulated per
+    // parse rather than recomputed, so they must be reset explicitly or the re-parse adds
+    // to stale totals.
+    const path = join(projectDir(), "sess-acc.jsonl");
+    writeFileSync(
+      path,
+      line(userTurn("sess-acc", "2026-09-01T10:00:00.000Z", "one")) +
+        line(userTurn("sess-acc", "2026-09-01T10:00:30.000Z", "two")),
+    );
+    indexOnce(db, defaultConfig);
+
+    writeFileSync(path, line(userTurn("sess-acc", "2026-09-01T11:00:00.000Z", "only")));
+    indexOnce(db, defaultConfig);
+
+    const row = db.prepare("SELECT user_turns, active_seconds FROM session WHERE session_id='sess-acc'").get() as {
+      user_turns: number;
+      active_seconds: number;
+    };
+    expect(row.user_turns).toBe(1);
+    expect(row.active_seconds).toBe(0);
+  });
+
+  it("treats a backwards mtime as a rewrite, not an append", () => {
+    const path = join(projectDir(), "sess-mt.jsonl");
+    writeFileSync(path, line(assistant("sess-mt", "old1", "2026-09-01T10:00:00.000Z", 100)));
+    indexOnce(db, defaultConfig);
+
+    // Same size, older mtime — a restore-from-backup. The bytes are different.
+    writeFileSync(path, line(assistant("sess-mt", "new1", "2026-09-01T09:00:00.000Z", 100)));
+    utimesSync(path, new Date(Date.now() - 86_400_000), new Date(Date.now() - 86_400_000));
+    indexOnce(db, defaultConfig);
+
+    const ids = (db.prepare("SELECT message_id FROM request WHERE session_id='sess-mt'").all() as {
+      message_id: string;
+    }[]).map((r) => r.message_id);
+    expect(ids).toEqual(["new1"]);
+  });
+
+  it("derives start and last activity from every record, not just assistant ones", () => {
+    // A session whose tail is tool results is still active then; taking MIN/MAX over the
+    // request table alone loses that (design section 5).
+    writeFileSync(
+      join(projectDir(), "sess-ts.jsonl"),
+      line(userTurn("sess-ts", "2026-09-01T10:00:00.000Z", "hi")) +
+        line(assistant("sess-ts", "m1", "2026-09-01T10:00:30.000Z", 100)) +
+        line(userTurn("sess-ts", "2026-09-01T10:05:00.000Z", "tool result", null)),
+    );
+    indexOnce(db, defaultConfig);
+    const row = db.prepare("SELECT started_at, last_activity_at FROM session WHERE session_id='sess-ts'").get() as {
+      started_at: number;
+      last_activity_at: number;
+    };
+    expect(row.started_at).toBe(Date.parse("2026-09-01T10:00:00.000Z"));
+    expect(row.last_activity_at).toBe(Date.parse("2026-09-01T10:05:00.000Z"));
+  });
+
+  it("leaves last activity NULL rather than 0 when a session has no assistant record", () => {
+    // 0 would survive `COALESCE(last_activity_at, 0) >= from` and hide the session from
+    // every date filter; NULL sorts last instead.
+    writeFileSync(join(projectDir(), "sess-new.jsonl"), line(userTurn("sess-new", "2026-09-01T10:00:00.000Z", "just started")));
+    indexOnce(db, defaultConfig);
+    const row = db.prepare("SELECT last_activity_at FROM session WHERE session_id='sess-new'").get() as {
+      last_activity_at: number | null;
+    };
+    expect(row.last_activity_at).toBe(Date.parse("2026-09-01T10:00:00.000Z"));
+  });
+
+  it("skips an unreadable file instead of losing the whole pass", () => {
+    writeFileSync(join(projectDir(), "sess-ok.jsonl"), line(assistant("sess-ok", "m1", "2026-09-01T10:00:00.000Z", 10)));
+    mkdirSync(join(projectDir(), "sess-dir.jsonl")); // a directory where a transcript is expected
+    const result = indexOnce(db, defaultConfig);
+    expect(result.parsed).toBeGreaterThanOrEqual(1);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM session WHERE session_id='sess-ok'").get()).toEqual({ n: 1 });
+  });
+
+  it("removes subagent rows when the parent transcript is deleted", () => {
+    const sessionId = "sess-orphan";
+    const path = join(projectDir(), `${sessionId}.jsonl`);
+    writeFileSync(path, line(assistant(sessionId, "m1", "2026-09-01T10:00:00.000Z", 10)));
+    const agentDir = join(projectDir(), sessionId, "subagents");
+    mkdirSync(agentDir, { recursive: true });
+    writeFileSync(join(agentDir, "agent-orph.jsonl"), line(assistant(sessionId, "a1", "2026-09-01T10:00:01.000Z", 20)));
+    indexOnce(db, defaultConfig);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM agent").get()).toEqual({ n: 1 });
+
+    rmSync(path);
+    rmSync(join(projectDir(), sessionId), { recursive: true, force: true });
+    indexOnce(db, defaultConfig);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM agent").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM request").get()).toEqual({ n: 0 });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM session").get()).toEqual({ n: 0 });
+  });
+
+  it("indexSessions picks up appends on the targeted live path", () => {
+    const sessionId = "sess-live";
+    const path = join(projectDir(), `${sessionId}.jsonl`);
+    writeFileSync(path, line(assistant(sessionId, "l1", "2026-09-01T10:00:00.000Z", 100)));
+    indexOnce(db, defaultConfig);
+
+    appendFileSync(path, line(assistant(sessionId, "l2", "2026-09-01T10:00:05.000Z", 300)));
+    const agentDir = join(projectDir(), sessionId, "subagents");
+    mkdirSync(agentDir, { recursive: true });
+    writeFileSync(join(agentDir, "agent-live.jsonl"), line(assistant(sessionId, "la1", "2026-09-01T10:00:06.000Z", 50)));
+
+    const r = indexSessions(db, [sessionId], defaultConfig);
+    expect(r.parsed).toBe(2); // the main transcript and the new subagent
+    const row = db.prepare("SELECT api_calls, peak_context, rollup_calls FROM session WHERE session_id=?").get(sessionId) as {
+      api_calls: number;
+      peak_context: number;
+      rollup_calls: number;
+    };
+    expect(row.api_calls).toBe(2);
+    expect(row.peak_context).toBe(300);
+    expect(row.rollup_calls).toBe(3);
+  });
+
+  it("re-reads a file that was rewritten smaller", () => {
+    const path = join(projectDir(), "sess-5.jsonl");
+    writeFileSync(
+      path,
+      line(assistant("sess-5", "m1", "2026-09-01T10:00:00.000Z", 100)) +
+        line(assistant("sess-5", "m2", "2026-09-01T10:00:01.000Z", 200)),
+    );
+    indexOnce(db, defaultConfig);
+
+    writeFileSync(path, line(assistant("sess-5", "m9", "2026-09-01T11:00:00.000Z", 50)));
+    indexOnce(db, defaultConfig);
+    const ids = (db.prepare("SELECT message_id FROM request").all() as { message_id: string }[]).map((r) => r.message_id);
+    expect(ids).toEqual(["m9"]);
+  });
+});
+
+describe("boilerplate detection", () => {
+  it("flags an opening line shared by many sessions and leaves distinctive ones alone", () => {
+    for (let i = 0; i < 20; i++) {
+      const sessionId = `boiler-${i}`;
+      writeFileSync(
+        join(projectDir(), `${sessionId}.jsonl`),
+        line({
+          type: "user",
+          timestamp: "2026-09-01T10:00:00.000Z",
+          sessionId,
+          cwd: "/srv/demo-repo",
+          promptSource: "sdk",
+          message: { content: `You are an automated agent.\nTask ${i}` },
+        }),
+      );
+    }
+    indexOnce(db, defaultConfig);
+    recomputeBoilerplate(db);
+    const boilerplate = getBoilerplate(db);
+    expect(boilerplate.has("You are an automated agent.")).toBe(true);
+    expect(boilerplate.has("Task 3")).toBe(false);
+  });
+});
