@@ -26,6 +26,8 @@ export interface SessionRow {
   cacheCreation: number;
   /** Resolved from config for this session's model; the denominator of the context %. */
   contextLimit: number;
+  /** Estimated USD at API list prices; null when the model has no known price. */
+  costUsd: number | null;
   /** Totals including every descendant subagent. */
   rollup: {
     apiCalls: number;

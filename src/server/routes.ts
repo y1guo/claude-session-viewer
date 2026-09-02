@@ -4,6 +4,8 @@ import { contextLimitFor, loadConfig } from "./config.js";
 import type { DB } from "./db.js";
 import { getBoilerplate, getMeta } from "./db.js";
 import { readLiveSessions, statusFor } from "./live.js";
+import { costOf } from "./pricing.js";
+import { computeStats, type Bucket } from "./stats.js";
 import { titleFor, type TitleContext } from "./title.js";
 import type { AgentRow, SessionRow, SessionsResponse } from "../shared/types.js";
 
@@ -100,6 +102,16 @@ function toRow(r: SessionRecord, cfg: Config, live: ReturnType<typeof readLiveSe
     cacheRead: r.cache_read,
     cacheCreation: r.cache_creation,
     contextLimit: contextLimitFor(models[0] ?? null, cfg),
+    costUsd: costOf(
+      models[0] ?? null,
+      {
+        inputTokens: r.input_tokens,
+        cacheCreation: r.cache_creation,
+        cacheRead: r.cache_read,
+        outputTokens: r.output_tokens,
+      },
+      cfg,
+    ),
     rollup: {
       apiCalls: r.rollup_calls,
       peakContext: r.rollup_peak,
@@ -132,6 +144,27 @@ export function createRoutes(db: DB): Hono {
   });
 
   app.get("/api/live", (c) => c.json([...readLiveSessions().values()]));
+
+  app.get("/api/stats", (c) => {
+    const cfg = loadConfig();
+    const p = new URL(c.req.url).searchParams;
+    const bucketParam = p.get("bucket");
+    const bucket: Bucket =
+      bucketParam === "hour" || bucketParam === "week" || bucketParam === "month" ? bucketParam : "day";
+    const num = (v: string | null): number | null => (v === null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+    return c.json(
+      computeStats(db, { from: num(p.get("from")), to: num(p.get("to")), group: p.get("group"), bucket }, cfg),
+    );
+  });
+
+  app.get("/api/config", (c) => {
+    const cfg = loadConfig();
+    // Only what the UI needs to render correctly; never the enricher commands.
+    const groups = (db.prepare("SELECT DISTINCT project_group AS g FROM session ORDER BY g").all() as { g: string }[])
+      .map((r) => r.g)
+      .filter(Boolean);
+    return c.json({ showCost: cfg.showCost !== false, groups });
+  });
 
   app.get("/api/sessions", (c) => {
     const cfg = loadConfig();
