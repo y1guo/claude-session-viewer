@@ -1,0 +1,165 @@
+# Handoff — claude-session-viewer
+
+Written 2026-09-01 by Claude Opus 5, at the end of the investigation/design pass, from
+`~/GitHub/y1guo/coding-agent-configs`. This note exists so the next agent does not
+re-derive what has already been verified.
+
+## Current phase: scoping closed, awaiting Yi's go-ahead for M1
+
+All five scoping questions were answered on 2026-09-01 and folded into
+[`design.md`](./design.md) §9. Two follow-ups are explicitly **deferred until after M1**
+(multica issue-title resolution, and how to collapse the 1,891-row multica group) —
+they need a real table to judge, not more speculation.
+
+**Do not start implementing until Yi says go.** When he does, M1 in `design.md` §8 is
+fully specified; start by writing the fixtures below as failing tests.
+
+## What is decided
+
+- **New repo**, this one. Rationale in `design.md` §2. Not up for re-litigation.
+- **Stack**: TypeScript end to end — Node + Hono backend, SQLite (`better-sqlite3`),
+  Vite + React + TanStack Table frontend, Recharts for standard charts, hand-rolled SVG
+  for the timeline, chokidar for watching. Reasoning in `design.md` §3.
+- **Architecture**: one process; indexer → SQLite → Hono API → React SPA served from the
+  same origin; SSE for live updates. `design.md` §4.
+- **Metric definitions are pinned** in `design.md` §5. Do not invent your own — the
+  whole point of that section is that this class of tool lies to you if the definitions
+  drift.
+- **v1 non-goals**: transcript reading/search, any write or delete action, multi-machine
+  aggregation, auth, dollar-cost estimation. `design.md` §6.4.
+
+## Scoping answers (2026-09-01)
+
+1. **New repo** — yes, this one.
+2. **`multica` sessions are FIRST-CLASS.** Yi uses Multica as a proxy for using Claude
+   Code; those 1,891 workdirs are real usage he needs to monitor. Not noise, not hidden,
+   not excluded. The full 6,106-file corpus is in scope. **This is the load-bearing
+   answer** — see "The multica problem" below, and `design.md` §1.6.
+3. **Dollar cost** — out of scope for v1.
+4. **Live sessions** — build a **separate compact `/live` dashboard** (5–10 big cards,
+   second-monitor material), in addition to pinning live rows in the table.
+5. **Retention** — **mirror the filesystem.** Prune index rows when a JSONL disappears.
+
+6. **Multica issue titles** — an **optional enricher** (`design.md` §4.4), never a
+   requirement. Yi can install the `multica` CLI, but the tool must behave identically
+   for someone who has never heard of Multica. Disabled by default, fails silently,
+   cached. Scheduled as M6.
+7. **This ships to other people.** Yi intends others to use it. That makes portability a
+   standing constraint, not a feature — see below.
+
+Deferred to after M1: default collapse density for very large groups. Needs a working
+table to judge.
+
+## ⚠️ Portability is a hard constraint
+
+Yi's words: *"some other users who use my software might not have multica so we should
+not require it."* Consequences, all of which are easy to violate by accident:
+
+- **No hardcoded paths.** `/Users/yiguo/...` must not appear anywhere in shipped code or
+  shipped defaults. Yi's own rules belong in `config.example.json`, which is an example.
+- **No multica branching in core.** The indexer must not contain the string `multica` in
+  a conditional. Everything workflow-specific is expressed as config: boilerplate
+  patterns, extraction regexes, group rules, enrichers.
+- **Zero-config must be usable.** Someone who installs this and runs it with no config
+  file gets sensible group labels (auto-derived from the nearest `.git` root — see
+  `design.md` §4.3) and a sensible title for every session (ladder rungs 1, 4, 5, 6 in
+  §5 need no config).
+- **Optional tools stay optional.** A missing binary, a timeout, or a non-zero exit is a
+  skipped enrichment, never an error, never a blocked index, never a failed page load.
+- **No shell.** Enricher commands are spawned as argv. Transcript text is never
+  interpolated into a shell string.
+
+The multica findings below are still worth reading — they are the concrete case the
+generic machinery has to handle. Just don't encode them as branches.
+
+## The multica problem (read before touching titles or turn counting)
+
+Making multica sessions first-class is harder than it sounds, because every convenient
+identifier is missing. Measured, not guessed:
+
+- **No `ai-title`** — 0 of 300 sampled multica sessions have one.
+- **Identical first prompt** — every single one opens with "You are running as a local
+  coding agent for a Multica workspace." Naive "first prompt as title" labels 6,000 rows
+  identically.
+- **`gitBranch` is `HEAD`** (detached) — useless as a label.
+- **`promptSource` is `"sdk"`, not `"typed"`.** Across 200 recent sessions: 5,991 user
+  records with no `promptSource` (tool results), 399 `sdk`, 12 `typed`. **Counting only
+  `typed` reports 0 turns for every multica session.**
+- `cwd` shape is `…/<workspaceId>/<taskId>/workdir`; `<taskId>` is bare hex, `task-<hex>`,
+  or `yig-<num>-<hex>`. **One session per task dir** (299/300), so task ↔ session is 1:1.
+- Recoverable identity: `Your assigned issue ID is: <uuid>` in the bootstrap prompt
+  (46/200 sessions), and `pr-link` records giving `{prRepository}#{prNumber}` (7/300).
+- **The `multica` CLI is not currently on this machine's PATH.** Yi can install it, but
+  it is a nice-to-have that improves multica titles — never a dependency. Without it,
+  label with the extracted issue UUID.
+
+The title ladder that falls out of this is pinned in `design.md` §5.
+
+## Findings you can trust without re-checking
+
+All measured against this machine's `~/.claude` on 2026-09-01. Full detail in
+`design.md` §1; the load-bearing parts:
+
+- **Corpus**: 1.38 GB, 6,106 `*.jsonl`, 447,411 lines, 1,909 project dirs (1,891 of them
+  `multica` SDK workdirs), 406 sessions with subagents, data from ~2026-07-13.
+- **Full cold parse in Node is 4.8 s** (streaming, `JSON.parse` per line). Benchmarked,
+  not estimated. This is why the design has no worker pool and no non-JS runtime.
+  Do not re-architect around a performance problem that does not exist.
+- **Assistant records are duplicated per content block**, each carrying the *same* full
+  `usage` object. 218,284 assistant lines → **111,384** real API calls. **Dedupe on
+  `message.id` before any arithmetic**, or every token number is ~2× too high.
+- **Subagent transcripts are not in the parent file.** They are at
+  `<sessionId>/subagents/agent-<id>.jsonl` with a sibling `.meta.json` carrying
+  `agentType`, `description`, `toolUseId`, `spawnDepth`, and `parentAgentId` for depth-2.
+  Parent-session totals therefore undercount; own-vs-rollup must be labeled separately.
+- **Liveness is a real signal, not a heuristic**: `~/.claude/sessions/<pid>.json` carries
+  `status: "busy" | "idle"`, a derived name, cwd, entrypoint, and CC version. Validate
+  with `kill(pid, 0)` **and** match the file's `procStart` against the OS process start
+  time, or a recycled PID will show a dead session as live. `sdk-cli` entries omit
+  `status`.
+- **The `<cwd-slug>` directory name is lossy** (a literal `-` in a path is
+  indistinguishable from a `/` separator). Never reverse it — read `cwd` off any record
+  inside the file.
+- **Transcripts are append-only**, which is what makes incremental indexing trivial:
+  store `bytes_parsed` per file and seek to it. No file was observed containing more
+  than one `sessionId`.
+
+## Environment
+
+- macOS (darwin 25.6), Node **v24.15.0**, npm 11.12.1, `tsx` installed globally, `uv`
+  available. **No `bun`.**
+- `tsx` uses a CJS transform by default — top-level `await` needs a `.mts` extension.
+- Yi's global conventions live in `~/.claude/CLAUDE.md`. The ones that bite here:
+  one-line commit messages with no footers, small focused commits, and run the
+  `self-check-changes` skill before every commit and before handing work back.
+
+## Verification fixtures for M1
+
+Machine-specific paths, but they are the cheapest correctness tests available. Re-measure
+if the sessions have since been cleaned up.
+
+| Check | Fixture | Expected |
+|---|---|---|
+| Dedupe | `~/.claude/projects/-Users-yiguo-GitHub-y1guo-coding-agent-configs/62acdc2a-e638-43ae-858e-cdc2692eecfd.jsonl` | 37 assistant lines → **21** API calls |
+| Peak context | same file | **65,053** tokens (`input + cache_read + cache_creation`, max over deduped calls) |
+| Subagent discovery | same session's `62acdc2a-…/subagents/` | **3** agents, all `general-purpose`, `spawnDepth: 1` |
+| Rollup | same session | own totals ≠ with-subagents totals |
+| **SDK turns** | `…-yiguo-702778b63f51-yig-1965-cbcebe39c7f9-workdir/25cc5c99-18c2-4a94-a962-2b4c88a0636b.jsonl` | **3** user turns (not 0 — `promptSource: "sdk"`) |
+| SDK dedupe | same file | 197 assistant lines → **125** API calls |
+| SDK peak context | same file | **176,658** tokens |
+| Issue extraction | same file | issue `01a05f07-54b7-75dd-84d3-018f8eea47e9` |
+
+## First moves once green-lit
+
+Milestone 1 from `design.md` §8 — indexer, SQLite, sessions/agents rollup, liveness,
+`/api/sessions`, React table. M1 is the milestone that has to be *correct*; M2–M5 are
+additive. Start by writing the fixtures above as tests, then make them pass.
+
+## Hard constraints
+
+- **Read-only on `~/.claude`.** Open `O_RDONLY`. The index DB goes to
+  `~/.local/state/claude-session-viewer/index.db`. Never write into `~/.claude`.
+- **Bind `127.0.0.1` only.** There is no auth, so listening on `0.0.0.0` would expose
+  your prompt text to the network.
+- **No outbound network calls, no telemetry.** Session titles are derived from your own
+  prompts; this tool is local-only by design.
