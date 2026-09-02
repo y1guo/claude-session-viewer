@@ -158,7 +158,14 @@ if (existsSync(webRoot)) {
   app.use("/assets/*", serveStatic({ root: staticRoot }));
   // An unknown /api path must not return the SPA — the client would parse HTML as JSON.
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
-  app.get("*", (c) => c.html(currentIndex()));
+  // The SPA catch-all must not answer requests for files. A browser asking for
+  // /favicon.ico or a stale /assets/* hash should get a 404, not a page of HTML with a
+  // 200 — which it would then try to parse as an image or a script.
+  app.get("*", (c) => {
+    const path = new URL(c.req.url).pathname;
+    if (/\.[a-z0-9]{2,5}$/i.test(path)) return c.json({ error: "not found" }, 404);
+    return c.html(currentIndex());
+  });
 } else {
   app.get("/", (c) => c.text("UI not built. Run `npm run build`, or use `npm run dev` for the Vite dev server."));
 }
