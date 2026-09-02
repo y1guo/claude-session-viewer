@@ -467,9 +467,13 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
   - **Peak context** = max over the session's calls. This is "how close did I get to
     the wall" — the number you actually asked for.
   - **Final context** = last call's value.
-  - **Context %** = peak ÷ model limit, from the config table (the transcript records
-    `claude-opus-5`, never the `[1m]` suffix, so the limit cannot be inferred reliably —
-    hence the config override).
+  - **Context %** = peak ÷ the window of the model that **produced that peak** (stored as
+    `session.peak_model`). Using the session's first-listed model instead is wrong: the
+    model list is unordered and often opens with the `<synthetic>` marker, which has no
+    known window and silently falls back to the 200k default — that reported a 213k peak on
+    Opus 5 as *100% of 200k* rather than 21% of 1M. Windows for the current models ship in
+    `DEFAULT_CONTEXT_LIMITS`, with the same longest-prefix fallback the price table uses,
+    and are overridable via `modelContextLimits`.
 - **Token spend** = `output` + `input` + `cache_creation` + `cache_read`, reported as
   four separate series, never one summed number (they differ ~10× in cost).
 - **Rollup vs own**: every session shows `own` (main transcript) and `with subagents`

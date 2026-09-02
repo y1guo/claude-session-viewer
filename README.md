@@ -100,7 +100,9 @@ These are easy to get subtly wrong, so they are pinned (see `docs/design.md` §5
 - **API calls** — distinct `message.id`. Claude Code writes one line per content block,
   each repeating the full usage object, so counting lines roughly doubles every total.
 - **Context tokens** — `input + cache_read + cache_creation`, i.e. what a request
-  occupied in the window. **Peak context** is the maximum across the session.
+  occupied in the window. **Peak context** is the maximum across the session, and its
+  percentage is measured against the window of the model that produced that peak — not
+  whichever model happens to be listed first.
 - **Token spend** — kept and served as four separate series (input, cache-read,
   cache-creation, output), never summed into one number; they differ ~10× in cost. The
   table shows output today; the other three are in the API awaiting the stats panels.
@@ -122,8 +124,8 @@ These are easy to get subtly wrong, so they are pinned (see `docs/design.md` §5
 Copy `config.example.json` to `~/.config/claude-session-viewer/config.json`. Everything
 in it is optional:
 
-- `modelContextLimits` — used for the peak-context %. Transcripts record `claude-opus-5`
-  with no hint of a long-context variant, so set the limit you actually run.
+- `modelContextLimits` — used for the peak-context %. Windows for the current models are
+  built in, so this is only needed if you run a variant with a different window.
 - `groups` — override the automatic project grouping with regex rules.
 - `titleExtractors` — pull a title out of the first prompt with a regex.
 - `modelPricing` — override the built-in price table (USD per million tokens); an unknown

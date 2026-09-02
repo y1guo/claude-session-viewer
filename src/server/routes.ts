@@ -35,6 +35,7 @@ interface SessionRecord {
   api_calls: number;
   peak_context: number;
   final_context: number;
+  peak_model: string | null;
   output_tokens: number;
   input_tokens: number;
   cache_read: number;
@@ -110,7 +111,8 @@ function toRow(r: SessionRecord, cfg: Config, live: ReturnType<typeof readLiveSe
     inputTokens: r.input_tokens,
     cacheRead: r.cache_read,
     cacheCreation: r.cache_creation,
-    contextLimit: contextLimitFor(models[0] ?? null, cfg),
+    // Measured against the model that actually produced the peak — see db.peak_model.
+    contextLimit: contextLimitFor(r.peak_model, cfg),
     costUsd: r.cost_usd,
     rollup: {
       apiCalls: r.rollup_calls,

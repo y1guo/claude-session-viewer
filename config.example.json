@@ -11,8 +11,8 @@
   "activeGapSeconds": 300,
 
   "$comment_modelContextLimits": [
-    "Used for the 'peak context %' column. Transcripts record the model as e.g.",
-    "'claude-opus-5' with no hint of a long-context variant, so set the limit you actually run."
+    "Optional. Context windows for the current models ship built in, so the 'peak context %'",
+    "is right out of the box. Override only if you run a variant with a different window."
   ],
   "modelContextLimits": {
     "claude-opus-5": 1000000,

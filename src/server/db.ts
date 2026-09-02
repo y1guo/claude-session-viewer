@@ -8,7 +8,7 @@ import { costOf } from "./pricing.js";
 export type DB = Database.Database;
 
 /** Bumping this drops and rebuilds the index — a full rebuild costs ~15s, so migrations aren't worth writing. */
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 const SCHEMA = `
 CREATE TABLE file (
@@ -62,6 +62,11 @@ CREATE TABLE session (
   active_seconds   INTEGER NOT NULL DEFAULT 0,
   api_calls        INTEGER NOT NULL DEFAULT 0,
   peak_context     INTEGER NOT NULL DEFAULT 0,
+  -- The model of the request that hit peak_context. The context % must be measured
+  -- against THAT model's window; the session's model list is unordered, and picking its
+  -- first entry lands on markers like "<synthetic>" and silently falls back to the
+  -- default 200k limit, reporting a 213k peak as 100% of a 1M window.
+  peak_model       TEXT,
   final_context    INTEGER NOT NULL DEFAULT 0,
   output_tokens    INTEGER NOT NULL DEFAULT 0,
   input_tokens     INTEGER NOT NULL DEFAULT 0,
@@ -211,6 +216,11 @@ export function recomputeSession(db: DB, sessionId: string, cfg: Config): void {
     FROM request WHERE session_id = ?
   `).get(sessionId) as { calls: number; peak: number; output: number };
 
+  const peak = db.prepare(`
+    SELECT model FROM request
+    WHERE session_id = ? AND agent_id IS NULL ORDER BY context_tokens DESC, rowid ASC LIMIT 1
+  `).get(sessionId) as { model: string | null } | undefined;
+
   const finalCtx = db.prepare(`
     SELECT context_tokens FROM request
     WHERE session_id = ? AND agent_id IS NULL ORDER BY ts DESC, rowid DESC LIMIT 1
@@ -262,7 +272,7 @@ export function recomputeSession(db: DB, sessionId: string, cfg: Config): void {
 
   db.prepare(`
     UPDATE session SET
-      api_calls = ?, peak_context = ?, output_tokens = ?, final_context = ?,
+      api_calls = ?, peak_context = ?, output_tokens = ?, final_context = ?, peak_model = ?,
       input_tokens = ?, cache_read = ?, cache_creation = ?,
       models = ?, rollup_calls = ?, rollup_peak = ?, rollup_output = ?, agent_count = ?,
       cost_usd = ?, rollup_cost_usd = ?,
@@ -276,7 +286,7 @@ export function recomputeSession(db: DB, sessionId: string, cfg: Config): void {
         ELSE MAX(last_activity_at, ?) END
     WHERE session_id = ?
   `).run(
-    own.calls, own.peak, own.output, finalCtx?.context_tokens ?? 0,
+    own.calls, own.peak, own.output, finalCtx?.context_tokens ?? 0, peak?.model ?? null,
     own.input_sum, own.cache_read_sum, own.cache_creation_sum,
     JSON.stringify(models.map((m) => m.model)),
     roll.calls, roll.peak, roll.output, agents.n,

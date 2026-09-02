@@ -47,13 +47,31 @@ export interface Config {
 }
 
 /**
+ * Context windows per model, so a zero-config install reports a correct context %.
+ * Shipping these mirrors the price table in pricing.ts — without them every 1M-context
+ * model reads as 100% full against the 200k default. Override any of them in config.
+ */
+export const DEFAULT_CONTEXT_LIMITS: Record<string, number> = {
+  "claude-fable-5-1": 1_000_000,
+  "claude-fable-5": 1_000_000,
+  "claude-opus-5": 1_000_000,
+  "claude-opus-4-8": 1_000_000,
+  "claude-opus-4-7": 1_000_000,
+  "claude-opus-4-6": 1_000_000,
+  "claude-sonnet-5": 1_000_000,
+  "claude-sonnet-4-6": 1_000_000,
+  "claude-haiku-4-5": 200_000,
+  default: 200_000,
+};
+
+/**
  * Defaults are deliberately workflow-agnostic: no user's paths, no knowledge of any
  * particular tool. A zero-config install must still produce a usable table.
  */
 export const defaultConfig: Config = {
   port: 7788,
   activeGapSeconds: 300,
-  modelContextLimits: { default: 200_000 },
+  modelContextLimits: DEFAULT_CONTEXT_LIMITS,
   groups: [],
   titleExtractors: [],
   enrichers: [],
@@ -94,6 +112,13 @@ export function loadConfig(): Config {
 }
 
 export function contextLimitFor(model: string | null, cfg: Config): number {
-  if (model && cfg.modelContextLimits[model] !== undefined) return cfg.modelContextLimits[model]!;
+  if (!model) return cfg.modelContextLimits["default"] ?? 200_000;
+  if (cfg.modelContextLimits[model] !== undefined) return cfg.modelContextLimits[model]!;
+  // Same longest-prefix fallback the price table uses, so a dated snapshot of a known
+  // model (claude-opus-5-20260101) inherits its window instead of the default.
+  const prefix = Object.keys(cfg.modelContextLimits)
+    .filter((id) => id !== "default" && model.startsWith(id))
+    .sort((a, b) => b.length - a.length)[0];
+  if (prefix) return cfg.modelContextLimits[prefix]!;
   return cfg.modelContextLimits["default"] ?? 200_000;
 }
