@@ -71,6 +71,15 @@ Logs go to `~/Library/Logs/claude-session-viewer/`. They only carry lifecycle li
 
 ## What it shows
 
+Three tabs, three altitudes on the same index:
+
+- **Overview** — estimated cost, KPI tiles, tokens over time, a day×hour activity heatmap,
+  the distribution of peak context, and by-project / by-model breakdowns. Range presets,
+  an hour/day/week/month bucket selector, and a project filter scope every panel.
+- **Sessions** — the detailed table below.
+
+### Sessions
+
 - **Table** — status dot, title, project group, start / last activity, active time, user
   turns, API calls, peak context (with a % bar), output tokens, subagent count. Sortable
   on every numeric column, filterable by group, time range, and free text.
@@ -98,6 +107,9 @@ These are easy to get subtly wrong, so they are pinned (see `docs/design.md` §5
   (default 5 min), so a session left open overnight doesn't read as an all-nighter.
 - **Own vs. rollup** — subagent transcripts live in separate files and never appear in
   the parent, so both totals are shown and labelled.
+- **Estimated cost** — priced at Anthropic API list rates, with cache writes at 1.25× input
+  and cache reads at 0.1×. **On a subscription this is not your bill.** It answers "what
+  would this traffic have cost on the API", which is a fair way to compare sessions.
 
 ## Configuration (optional)
 
@@ -108,6 +120,9 @@ in it is optional:
   with no hint of a long-context variant, so set the limit you actually run.
 - `groups` — override the automatic project grouping with regex rules.
 - `titleExtractors` — pull a title out of the first prompt with a regex.
+- `modelPricing` — override the built-in price table (USD per million tokens); an unknown
+  model simply contributes no cost rather than being guessed at.
+- `showCost` — set `false` to hide cost estimates entirely.
 - `enrichers` — **disabled by default.** Resolve an id found in the first prompt into a
   human title by running a command you nominate. See below.
 
@@ -173,8 +188,8 @@ cached per id.
 
 ## Status
 
-Milestone 1 (indexer, API, table) is working. Stats panels and the timeline view are
-next; see `docs/design.md` §8.
+Milestones 1-3 are working: the indexer and Sessions table, live status, and the Overview
+dashboard with cost estimation. The Activity timeline (M4) is next; see `docs/design.md` §8.
 
 ## Docs
 

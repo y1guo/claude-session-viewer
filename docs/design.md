@@ -488,6 +488,19 @@ models · subagent count (expand). Sortable, multi-filter, sticky header, virtua
 Row expands to the subagent tree (`agentType`, description, own tokens, duration).
 Default sort: last activity desc, live sessions pinned to the top.
 
+### 6.0 Three altitudes *(as built, 2026-09-02)*
+
+The views are tiers on the same index, not alternatives:
+
+| Tier | View | Answers |
+|---|---|---|
+| 1 | **Sessions** | "What exactly happened in session X?" — source of truth, finest grain |
+| 2 | **Activity** | "What did my week look like?" — timeline, subagent fan-out *(M4)* |
+| 3 | **Overview** | "How much, how often, trending where?" — KPIs + charts over a range |
+
+Cost is cross-cutting, not its own view: it appears per session, per bucket, per group,
+per model.
+
 ### 6.2 Live dashboard (separate view)
 
 A dedicated `/live` route, not just pinned rows: 5–10 large cards, one per running
@@ -533,8 +546,7 @@ Every panel respects range + group filters.
 ### 6.5 Non-goals for v1
 
 Transcript reading/search (that's a different product — CC has `--resume`), any write
-or delete action, multi-machine aggregation, auth, **dollar-cost estimation** (decided
-2026-09-01), and **archiving** — the index mirrors the filesystem, so a session whose
+or delete action, multi-machine aggregation, auth, and **archiving** — the index mirrors the filesystem, so a session whose
 JSONL you delete disappears from the viewer too (decided 2026-09-01; the indexer prunes
 rows for files that vanish).
 
@@ -570,9 +582,18 @@ difference is ~4,230 subagent transcripts. **Done.**
 **M2 — Live dashboard.** *(polling + SSE + the busy/idle dot landed with M1.)* Remaining:
 the standalone `/live` view (§6.2), and filtering/pinning the table by live status.
 
-**M3 — Stats.** `/api/stats` with bucketing, the four panels + scoreboard.
+**M3 — Overview.** *(Done.)* `/api/stats` with hour/day/week/month bucketing, cost
+estimation, and the Overview tab: hero cost figure, six stat tiles, context-re-read and
+new-token column charts, day×hour heatmap, peak-context histogram, and by-project /
+by-model breakdowns.
 
-**M4 — Timeline.** SVG Gantt with nested subagents, brush, detail panel.
+Two things learned building it: **cache reads run ~20× everything else**, so a single
+four-series stack renders three of them as invisible slivers — the token charts are split
+in two, each with one honest scale, never a second y-axis. And the categorical palette is
+validated with the dataviz validator in both themes rather than eyeballed.
+
+**M4 — Activity.** The tier-2 view: SVG Gantt with nested subagents, brush, detail panel.
+The heatmap already landed in Overview.
 
 **M5 — Polish & portability.** Config loading + group rules, `config.example.json`,
 presets, keyboard nav, README, launchd plist. Verify a **zero-config** run produces
@@ -598,7 +619,12 @@ Resolved:
 2. **`multica` sessions** — **in scope as first-class sessions.** Yi uses Multica as a
    proxy for using Claude Code, so they are real usage to monitor. Not hidden, not
    excluded. This is why §1.6 and §4.3 exist, and why the corpus stays at 6,106 files.
-3. **Dollar cost** — out of scope for v1 (§6.5).
+3. ~~**Dollar cost** — out of scope for v1.~~ **Reversed 2026-09-02: in scope.** Shown as
+   an explicit *estimate at API list prices*, with the caveat in the UI next to the number
+   rather than in a footnote — on a subscription it is a yardstick for comparing sessions,
+   not a bill. Prices live in `src/server/pricing.ts`, are overridable via
+   `modelPricing`, and an unpriced model contributes nothing rather than guessing.
+   `showCost: false` hides it entirely.
 4. **Live sessions** — a **separate compact dashboard** at `/live` (§6.2), *plus* the
    free pinning in the table.
 5. **Retention** — **mirror the filesystem.** Deleted transcripts disappear from the
