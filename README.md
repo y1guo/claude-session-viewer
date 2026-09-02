@@ -20,6 +20,55 @@ file is needed — project groups and session titles are derived from the transc
 
 For development, `npm run dev` runs the API and a Vite dev server with hot reload.
 
+## Run it always (macOS LaunchAgent)
+
+To have the viewer start at login and stay up, install it as a LaunchAgent:
+
+```sh
+./launchd/install.sh              # npm ci, build the UI, generate + load the plist
+./launchd/install.sh --dry-run    # just print the plist; change nothing
+```
+
+The plist is **generated at install time** and never committed: it bakes in absolute
+paths to `node` and `tsx`, which move whenever you change Node versions under nvm.
+`KeepAlive` is on, so launchd restarts the process if it ever dies (throttled to once
+per 30s).
+
+**After updating the repo, re-run the installer** — a `git pull` changes both the server
+and the built UI, and only `install.sh` rebuilds the UI:
+
+```sh
+git pull && ./launchd/install.sh
+```
+
+To restart without rebuilding (for example after editing your config — though config is
+re-read automatically, so this is rarely needed):
+
+```sh
+launchctl kickstart -k gui/$(id -u)/com.y1guo.claude-session-viewer
+```
+
+Check on it:
+
+```sh
+launchctl print gui/$(id -u)/com.y1guo.claude-session-viewer | grep -E 'state|pid'
+tail -f ~/Library/Logs/claude-session-viewer/launchd.out.log
+```
+
+Remove it:
+
+```sh
+./launchd/uninstall.sh    # unloads and deletes the plist; logs and index are kept
+```
+
+Re-running `install.sh` while it's already loaded is safe — it boots the old agent out
+first. Note the LaunchAgent and a manual `npm start` both bind port 7788, so stop one
+before starting the other.
+
+Logs go to `~/Library/Logs/claude-session-viewer/`. They only carry lifecycle lines
+(index timings, enrichment counts, skipped files) so they stay small; there's an optional
+`newsyslog` snippet in `launchd/` if you want a hard cap anyway.
+
 ## What it shows
 
 - **Table** — status dot, title, project group, start / last activity, active time, user
@@ -110,6 +159,8 @@ cached per id.
 | `npm run index` | One-shot index pass (useful for timing) |
 | `npm run regroup` | Re-apply group rules after editing config, without re-indexing |
 | `npm run verify` | Spot-check the index against fixtures measured on the author's machine (skips cleanly elsewhere) |
+| `./launchd/install.sh` | Install/refresh the macOS LaunchAgent (also the "after `git pull`" command) |
+| `./launchd/uninstall.sh` | Unload and remove the LaunchAgent |
 
 ## Notes
 
