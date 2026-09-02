@@ -1,0 +1,217 @@
+import { openSync, readSync, closeSync, statSync } from "node:fs";
+
+export interface ParsedRequest {
+  messageId: string;
+  ts: number;
+  model: string | null;
+  inputTokens: number;
+  cacheRead: number;
+  cacheCreation: number;
+  outputTokens: number;
+  thinkingTokens: number;
+  /** input + cache_read + cache_creation — what the request occupied in the window. */
+  contextTokens: number;
+  stopReason: string | null;
+  serviceTier: string | null;
+}
+
+export interface FileDelta {
+  sessionId: string | null;
+  cwd: string | null;
+  gitBranch: string | null;
+  ccVersion: string | null;
+  entrypoint: string | null;
+  requests: ParsedRequest[];
+  /** Real prompts: `user` records that carry a `promptSource` (typed | slash | sdk). */
+  userTurns: number;
+  firstTs: number | null;
+  lastTs: number | null;
+  /** Seconds of activity added by this chunk, given the caller's previous last timestamp. */
+  activeSecondsDelta: number;
+  aiTitle: string | null;
+  firstPrompt: string | null;
+  prLink: { repository: string; number: number } | null;
+  /** Byte offset of the end of the last COMPLETE line consumed. */
+  bytesParsed: number;
+}
+
+interface UsageBlock {
+  input_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+  output_tokens?: number;
+  output_tokens_details?: { thinking_tokens?: number };
+  service_tier?: string;
+}
+
+interface Record_ {
+  type?: string;
+  timestamp?: string;
+  sessionId?: string;
+  cwd?: string;
+  gitBranch?: string;
+  version?: string;
+  entrypoint?: string;
+  promptSource?: string;
+  aiTitle?: string;
+  prNumber?: number;
+  prRepository?: string;
+  requestId?: string;
+  message?: {
+    id?: string;
+    model?: string;
+    usage?: UsageBlock;
+    stop_reason?: string;
+    content?: unknown;
+  };
+}
+
+const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+/** Pull the first text out of a message's `content`, which is a string or a block array. */
+function textOf(content: unknown): string | null {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    for (const block of content) {
+      if (block && typeof block === "object") {
+        const b = block as { type?: string; text?: string };
+        if (b.type === "text" && typeof b.text === "string" && b.text.trim()) return b.text;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Parse the portion of a JSONL transcript starting at `fromOffset`.
+ *
+ * Transcripts are append-only, so a partially written trailing line is normal: we stop at
+ * the last newline and report that offset, and the next pass picks the line up whole.
+ */
+export function parseFile(path: string, fromOffset: number, priorLastTs: number | null, activeGapSeconds: number): FileDelta {
+  const delta: FileDelta = {
+    sessionId: null,
+    cwd: null,
+    gitBranch: null,
+    ccVersion: null,
+    entrypoint: null,
+    requests: [],
+    userTurns: 0,
+    firstTs: null,
+    lastTs: null,
+    activeSecondsDelta: 0,
+    aiTitle: null,
+    firstPrompt: null,
+    prLink: null,
+    bytesParsed: fromOffset,
+  };
+
+  const size = statSync(path).size;
+  if (size <= fromOffset) return delta;
+
+  const length = size - fromOffset;
+  const buf = Buffer.allocUnsafe(length);
+  const fd = openSync(path, "r");
+  try {
+    let read = 0;
+    while (read < length) {
+      const n = readSync(fd, buf, read, length - read, fromOffset + read);
+      if (n <= 0) break;
+      read += n;
+    }
+    if (read < length) buf.subarray(read).fill(0);
+  } finally {
+    closeSync(fd);
+  }
+
+  const lastNewline = buf.lastIndexOf(0x0a);
+  if (lastNewline < 0) return delta; // no complete line yet
+  const text = buf.subarray(0, lastNewline).toString("utf8");
+  delta.bytesParsed = fromOffset + lastNewline + 1;
+
+  const seenMessageIds = new Set<string>();
+  let prevTs = priorLastTs;
+
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    let rec: Record_;
+    try {
+      rec = JSON.parse(line) as Record_;
+    } catch {
+      continue; // a corrupt line must not abort the file
+    }
+
+    if (rec.sessionId && !delta.sessionId) delta.sessionId = rec.sessionId;
+    if (rec.cwd) delta.cwd = rec.cwd;
+    if (rec.gitBranch) delta.gitBranch = rec.gitBranch;
+    if (rec.version) delta.ccVersion = rec.version;
+    if (rec.entrypoint) delta.entrypoint = rec.entrypoint;
+
+    let ts: number | null = null;
+    if (rec.timestamp) {
+      const parsed = Date.parse(rec.timestamp);
+      if (Number.isFinite(parsed)) {
+        ts = parsed;
+        if (delta.firstTs === null || ts < delta.firstTs) delta.firstTs = ts;
+        if (delta.lastTs === null || ts > delta.lastTs) delta.lastTs = ts;
+        if (prevTs !== null) {
+          const gap = (ts - prevTs) / 1000;
+          if (gap > 0 && gap <= activeGapSeconds) delta.activeSecondsDelta += gap;
+        }
+        prevTs = ts;
+      }
+    }
+
+    switch (rec.type) {
+      case "assistant": {
+        const id = rec.message?.id;
+        // One API response is written once per content block, each repeating the full
+        // usage object. Dedupe on message.id or every token number roughly doubles.
+        if (!id || seenMessageIds.has(id)) break;
+        seenMessageIds.add(id);
+        const u = rec.message?.usage ?? {};
+        const input = num(u.input_tokens);
+        const cacheRead = num(u.cache_read_input_tokens);
+        const cacheCreation = num(u.cache_creation_input_tokens);
+        delta.requests.push({
+          messageId: id,
+          ts: ts ?? 0,
+          model: rec.message?.model ?? null,
+          inputTokens: input,
+          cacheRead,
+          cacheCreation,
+          outputTokens: num(u.output_tokens),
+          thinkingTokens: num(u.output_tokens_details?.thinking_tokens),
+          contextTokens: input + cacheRead + cacheCreation,
+          stopReason: rec.message?.stop_reason ?? null,
+          serviceTier: u.service_tier ?? null,
+        });
+        break;
+      }
+      case "user": {
+        // Records without promptSource are tool results, not turns. SDK sessions use
+        // "sdk"; filtering to "typed" would report 0 turns for all of them.
+        if (rec.promptSource) {
+          delta.userTurns++;
+          if (delta.firstPrompt === null) {
+            const t = textOf(rec.message?.content);
+            if (t) delta.firstPrompt = t;
+          }
+        }
+        break;
+      }
+      case "ai-title": {
+        if (rec.aiTitle) delta.aiTitle = rec.aiTitle;
+        break;
+      }
+      case "pr-link": {
+        if (rec.prRepository && typeof rec.prNumber === "number") {
+          delta.prLink = { repository: rec.prRepository, number: rec.prNumber };
+        }
+        break;
+      }
+    }
+  }
+
+  return delta;
+}
