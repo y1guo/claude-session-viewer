@@ -1,0 +1,56 @@
+{
+  "$comment": [
+    "Copy to ~/.config/claude-session-viewer/config.json and edit. Every field is optional:",
+    "with no config file at all the viewer derives project groups from paths and titles from",
+    "each session's own transcript. Nothing here is required for the app to work."
+  ],
+
+  "port": 7788,
+
+  "$comment_activeGapSeconds": "Gaps longer than this end a stretch of 'active' time.",
+  "activeGapSeconds": 300,
+
+  "$comment_modelContextLimits": [
+    "Used for the 'peak context %' column. Transcripts record the model as e.g.",
+    "'claude-opus-5' with no hint of a long-context variant, so set the limit you actually run."
+  ],
+  "modelContextLimits": {
+    "claude-opus-5": 1000000,
+    "default": 200000
+  },
+
+  "$comment_groups": [
+    "Optional overrides for the automatic grouping. Rules are tried in order; named",
+    "regex captures fill {placeholders} in the label. Delete this to use auto-grouping,",
+    "which labels a session by the deepest meaningful segment of its cwd."
+  ],
+  "groups": [
+    { "label": "{org}/{repo}", "match": "/GitHub/(?<org>[^/]+)/(?<repo>[^/]+)" }
+  ],
+
+  "$comment_titleExtractors": [
+    "Optional. Pull a title out of the first prompt with a regex. Lines that open many",
+    "different sessions are detected as boilerplate automatically, so you usually don't",
+    "need this — only reach for it when you want a specific field pulled out."
+  ],
+  "titleExtractors": [],
+
+  "$comment_enrichers": [
+    "Optional, DISABLED by default. An enricher extracts an id from the first prompt and",
+    "asks an external command to resolve it into a human title. Enabling one means that",
+    "command runs on your machine and may reach the network; nothing else in this app does.",
+    "A missing binary or a timeout simply leaves the title as-is."
+  ],
+  "enrichers": [
+    {
+      "name": "multica",
+      "enabled": false,
+      "when": { "cwdMatches": "multica_workspaces" },
+      "extract": "Your assigned issue ID is: (?<issueId>[0-9a-f-]{36})",
+      "command": ["multica", "issue", "get", "{issueId}", "--output", "json"],
+      "titleFrom": "title",
+      "prefixFrom": "identifier",
+      "timeoutMs": 5000
+    }
+  ]
+}
