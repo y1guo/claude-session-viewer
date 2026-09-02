@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentRow, IndexStatus, LiveStatus, SessionRow } from "../shared/types.js";
 import { fetchSession, fetchSessions, fetchStatus, subscribe, type SessionDetail, type SessionQuery } from "./api.js";
 import { absolute, duration, relative, tokens } from "./format.js";
+import Overview from "./Overview.js";
 
 const PRESETS = [
   { label: "24h", ms: 24 * 3600_000 },
@@ -181,7 +182,7 @@ function ContextSpark({ series, limit }: { series: SessionDetail["series"]; limi
   );
 }
 
-export default function App(): JSX.Element {
+function SessionsView(): JSX.Element {
   const [rows, setRows] = useState<SessionRow[]>([]);
   const [total, setTotal] = useState(0);
   const [groups, setGroups] = useState<string[]>([]);
@@ -255,9 +256,8 @@ export default function App(): JSX.Element {
   };
 
   return (
-    <div className="app">
+    <>
       <header>
-        <h1>Claude sessions</h1>
         <div className="toolbar">
           <div className="presets" role="group" aria-label="Time range">
             {PRESETS.map((p) => (
@@ -345,6 +345,48 @@ export default function App(): JSX.Element {
         </button>
       )}
       {selected && <Detail id={selected} onClose={() => setSelected(null)} />}
+    </>
+  );
+}
+
+interface UiConfig {
+  showCost: boolean;
+  groups: string[];
+}
+
+const VIEWS = [
+  { key: "sessions", label: "Sessions" },
+  { key: "overview", label: "Overview" },
+] as const;
+
+export default function App(): JSX.Element {
+  const [view, setView] = useState<(typeof VIEWS)[number]["key"]>("sessions");
+  const [config, setConfig] = useState<UiConfig>({ showCost: true, groups: [] });
+
+  useEffect(() => {
+    fetch("/api/config")
+      .then((r) => r.json() as Promise<UiConfig>)
+      .then(setConfig)
+      .catch(() => undefined);
+  }, []);
+
+  return (
+    <div className="app">
+      <h1>Claude sessions</h1>
+      <div className="tabs" role="tablist">
+        {VIEWS.map((v) => (
+          <button
+            key={v.key}
+            role="tab"
+            aria-selected={view === v.key}
+            className={view === v.key ? "active" : ""}
+            onClick={() => setView(v.key)}
+          >
+            {v.label}
+          </button>
+        ))}
+      </div>
+      {view === "sessions" ? <SessionsView /> : <Overview groups={config.groups} showCost={config.showCost} />}
     </div>
   );
 }
