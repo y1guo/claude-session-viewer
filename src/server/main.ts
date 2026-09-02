@@ -1,6 +1,6 @@
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { Hono } from "hono";
 import { loadConfig } from "./config.js";
@@ -135,14 +135,30 @@ app.get("/api/events", (c) => {
 
 const webRoot = join(import.meta.dirname, "..", "..", "dist", "web");
 if (existsSync(webRoot)) {
-  const indexHtml = readFileSync(join(webRoot, "index.html"), "utf8");
+  // Re-read when the file changes: a rebuild emits new hashed asset names, and serving
+  // the previous index.html would point the browser at files that no longer exist.
+  const indexPath = join(webRoot, "index.html");
+  let indexHtml = readFileSync(indexPath, "utf8");
+  let indexMtime = statSync(indexPath).mtimeMs;
+  const currentIndex = (): string => {
+    try {
+      const mtime = statSync(indexPath).mtimeMs;
+      if (mtime !== indexMtime) {
+        indexHtml = readFileSync(indexPath, "utf8");
+        indexMtime = mtime;
+      }
+    } catch {
+      // keep the last good copy
+    }
+    return indexHtml;
+  };
   // serveStatic resolves its root against process.cwd(), while webRoot is module-relative;
   // deriving one from the other keeps assets loading when started from another directory.
   const staticRoot = relative(process.cwd(), webRoot) || ".";
   app.use("/assets/*", serveStatic({ root: staticRoot }));
   // An unknown /api path must not return the SPA — the client would parse HTML as JSON.
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
-  app.get("*", (c) => c.html(indexHtml));
+  app.get("*", (c) => c.html(currentIndex()));
 } else {
   app.get("/", (c) => c.text("UI not built. Run `npm run build`, or use `npm run dev` for the Vite dev server."));
 }
