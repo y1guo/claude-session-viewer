@@ -66,7 +66,7 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.app { padding: 20px 24px 80px; max-width: 1600px; margin: 0 auto; }
+.app { padding: 20px 24px 80px; max-width: 2000px; margin: 0 auto; }
 
 h1 { font-size: 18px; margin: 0 0 12px; letter-spacing: -0.01em; }
 h2 { font-size: 15px; margin: 0 0 2px; }
@@ -136,7 +136,18 @@ table.sessions { width: 100%; border-collapse: collapse; min-width: 1100px; }
 .sessions tbody tr:hover { background: var(--panel); }
 .sessions tbody tr.selected { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 
-.title-cell { max-width: 460px; }
+.title-cell { max-width: 420px; }
+/* The title and project columns are the only elastic ones; give back their width first
+   on smaller screens so the numeric columns never get pushed off the edge. */
+@media (max-width: 1450px) {
+  .title-cell { max-width: 300px; }
+  .group { max-width: 128px; }
+}
+@media (max-width: 1280px) {
+  .title-cell { max-width: 210px; }
+  .group { max-width: 104px; }
+  .sessions th, .sessions td { padding-left: 7px; padding-right: 7px; }
+}
 .title {
   display: inline-block;
   max-width: 100%;
@@ -153,6 +164,11 @@ table.sessions { width: 100%; border-collapse: collapse; min-width: 1100px; }
   padding: 0 4px;
 }
 .group {
+  display: inline-block;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
   font-size: 12px;
   color: var(--muted);
   background: var(--panel);
@@ -162,19 +178,23 @@ table.sessions { width: 100%; border-collapse: collapse; min-width: 1100px; }
 }
 
 .dot-col { width: 18px; padding-right: 0 !important; }
-.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ended); }
-.dot-busy { background: var(--busy); box-shadow: 0 0 0 3px color-mix(in srgb, var(--busy) 25%, transparent); }
-.dot-idle { background: var(--idle); }
-.dot-running { background: var(--running); }
-.dot-recent { background: var(--recent); }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: transparent; border: 1.5px solid var(--ended); }
+.dot-busy { background: var(--busy); border-color: var(--busy); box-shadow: 0 0 0 3px color-mix(in srgb, var(--busy) 25%, transparent); }
+.dot-idle { background: var(--idle); border-color: var(--idle); }
+.dot-running { background: var(--running); border-color: var(--running); }
+.dot-recent { background: var(--recent); border-color: var(--recent); }
+
+/* Status key: the dot column is otherwise colour-only, which is not an identity channel. */
+.status-key { display: inline-flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-left: 4px; }
+.status-key span { display: inline-flex; align-items: center; gap: 5px; }
 
 /* --- context bar --- */
 .ctx { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
-.ctx-bar { width: 64px; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.ctx-bar { width: 46px; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
 .ctx-fill { height: 100%; background: var(--accent); }
 .ctx-fill.warm { background: var(--warm); }
 .ctx-fill.hot { background: var(--hot); }
-.ctx-label { font-size: 12px; min-width: 74px; text-align: right; }
+.ctx-label { font-size: 12px; min-width: 62px; text-align: right; }
 
 .more { margin: 12px 0; width: 100%; padding: 8px; }
 

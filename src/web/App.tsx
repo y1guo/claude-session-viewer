@@ -31,10 +31,10 @@ const PAGE = 300;
 const NUMERIC = new Set(["turns", "calls", "peak", "output", "active", "agents", "cost"]);
 
 const STATUS_LABEL: Record<LiveStatus, string> = {
-  busy: "Busy",
-  idle: "Idle",
-  running: "Running",
-  recent: "Recent",
+  busy: "Busy — working right now",
+  idle: "Idle — open, waiting for you",
+  running: "Running (SDK session)",
+  recent: "Recent — wrote in the last 5 min",
   ended: "Ended",
 };
 
@@ -121,6 +121,11 @@ function SessionsView({ showCost }: { showCost: boolean }): JSX.Element {
 
   const liveCount = rows.filter((r) => r.live === "busy" || r.live === "idle" || r.live === "running").length;
 
+  // Only the statuses present in the current result set, so the key stays short.
+  const presentStatuses = (["busy", "idle", "running", "recent", "ended"] as const).filter((k) =>
+    rows.some((r) => r.live === k),
+  );
+
   // Hiding cost must also drop it as a sort key, or the table sorts by an invisible column.
   const columns = COLUMNS.filter((c) => c.key !== "cost" || showCost);
   useEffect(() => {
@@ -166,6 +171,17 @@ function SessionsView({ showCost }: { showCost: boolean }): JSX.Element {
           {liveCount > 0 && ` · ${liveCount} live`}
           {status && ` · ${status.requests.toLocaleString()} API calls indexed · last pass ${status.lastPassMs}ms`}
         </p>
+        {presentStatuses.length > 0 && (
+          <p className="muted small caveat">
+            <span className="status-key">
+              {presentStatuses.map((k) => (
+                <span key={k}>
+                  <StatusDot status={k} /> {STATUS_LABEL[k]}
+                </span>
+              ))}
+            </span>
+          </p>
+        )}
         {showCost && (
           <p className="muted small caveat">
             Est. cost includes each session's subagents and is priced at Anthropic API list
@@ -202,11 +218,15 @@ function SessionsView({ showCost }: { showCost: boolean }): JSX.Element {
                 <StatusDot status={r.live} />
               </td>
               <td className="title-cell">
-                <span className="title">{r.title}</span>
+                <span className="title" title={r.title ?? undefined}>
+                  {r.title}
+                </span>
                 {r.liveName && <span className="badge">{r.liveName}</span>}
               </td>
               <td>
-                <span className="group">{r.projectGroup}</span>
+                <span className="group" title={r.cwd ?? r.projectGroup}>
+                  {r.projectGroup}
+                </span>
               </td>
               <td className="muted">{absolute(r.startedAt)}</td>
               <td>{relative(r.lastActivityAt)}</td>
