@@ -292,3 +292,11 @@ table.numbers { width: 100%; border-collapse: collapse; font-size: 12px; margin-
 .numbers th, .numbers td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: right; }
 .numbers th:first-child, .numbers td:first-child { text-align: left; }
 .numbers th { color: var(--muted); font-weight: 600; }
+
+/* --- activity timeline --- */
+.timeline { margin-top: 6px; }
+.timeline .group-label { fill: var(--ink); font-size: 11px; }
+.timeline .group-count { fill: var(--muted); font-size: 10px; }
+.timeline .session-bar { cursor: pointer; }
+.timeline .session-bar:hover { opacity: 0.85; }
+.timeline .agent-bar { opacity: 0.85; }
