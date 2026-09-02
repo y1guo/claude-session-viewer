@@ -1,0 +1,220 @@
+import { Hono } from "hono";
+import type { Config } from "./config.js";
+import { contextLimitFor, loadConfig } from "./config.js";
+import type { DB } from "./db.js";
+import { getBoilerplate, getMeta } from "./db.js";
+import { readLiveSessions, statusFor } from "./live.js";
+import { titleFor, type TitleContext } from "./title.js";
+import type { AgentRow, SessionRow, SessionsResponse } from "../shared/types.js";
+
+interface SessionRecord {
+  session_id: string;
+  file_path: string | null;
+  cwd: string | null;
+  project_group: string | null;
+  git_branch: string | null;
+  cc_version: string | null;
+  entrypoint: string | null;
+  ai_title: string | null;
+  first_prompt: string | null;
+  pr_repository: string | null;
+  pr_number: number | null;
+  enriched_title: string | null;
+  started_at: number | null;
+  last_activity_at: number | null;
+  user_turns: number;
+  active_seconds: number;
+  api_calls: number;
+  peak_context: number;
+  final_context: number;
+  output_tokens: number;
+  input_tokens: number;
+  cache_read: number;
+  cache_creation: number;
+  models: string;
+  rollup_calls: number;
+  rollup_peak: number;
+  rollup_output: number;
+  agent_count: number;
+}
+
+const SORTABLE: Record<string, string> = {
+  lastActivity: "last_activity_at",
+  started: "started_at",
+  turns: "user_turns",
+  calls: "api_calls",
+  peak: "peak_context",
+  output: "output_tokens",
+  active: "active_seconds",
+  group: "project_group",
+  agents: "agent_count",
+};
+
+interface AgentRecord {
+  agent_id: string;
+  session_id: string;
+  parent_agent_id: string | null;
+  spawn_depth: number;
+  agent_type: string | null;
+  description: string | null;
+  started_at: number | null;
+  last_activity_at: number | null;
+  api_calls: number;
+  peak_context: number;
+  output_tokens: number;
+}
+
+function toRow(r: SessionRecord, cfg: Config, live: ReturnType<typeof readLiveSessions>, ctx: TitleContext): SessionRow {
+  const liveEntry = live.get(r.session_id);
+  const models = JSON.parse(r.models || "[]") as string[];
+  return {
+    sessionId: r.session_id,
+    filePath: r.file_path ?? "",
+    cwd: r.cwd,
+    projectGroup: r.project_group ?? "unknown",
+    gitBranch: r.git_branch,
+    ccVersion: r.cc_version,
+    entrypoint: r.entrypoint,
+    title: titleFor(
+      {
+        aiTitle: r.ai_title,
+        enrichedTitle: r.enriched_title,
+        firstPrompt: r.first_prompt,
+        prLink: r.pr_repository && r.pr_number !== null ? { repository: r.pr_repository, number: r.pr_number } : null,
+        cwd: r.cwd,
+        sessionId: r.session_id,
+      },
+      cfg,
+      ctx,
+    ),
+    startedAt: r.started_at,
+    lastActivityAt: r.last_activity_at,
+    userTurns: r.user_turns,
+    apiCalls: r.api_calls,
+    peakContext: r.peak_context,
+    finalContext: r.final_context,
+    activeSeconds: r.active_seconds,
+    models,
+    outputTokens: r.output_tokens,
+    inputTokens: r.input_tokens,
+    cacheRead: r.cache_read,
+    cacheCreation: r.cache_creation,
+    contextLimit: contextLimitFor(models[0] ?? null, cfg),
+    rollup: {
+      apiCalls: r.rollup_calls,
+      peakContext: r.rollup_peak,
+      outputTokens: r.rollup_output,
+      agentCount: r.agent_count,
+    },
+    live: statusFor(r.session_id, r.last_activity_at, live),
+    ...(liveEntry ? { liveName: liveEntry.name ?? undefined, pid: liveEntry.pid } : {}),
+  };
+}
+
+export function createRoutes(db: DB): Hono {
+  const app = new Hono();
+
+  app.get("/api/status", (c) => {
+    const counts = db
+      .prepare(
+        `SELECT (SELECT COUNT(*) FROM file) AS indexedFiles,
+                (SELECT COUNT(*) FROM session) AS sessions,
+                (SELECT COUNT(*) FROM request) AS requests`,
+      )
+      .get() as { indexedFiles: number; sessions: number; requests: number };
+    const lastIndexedAt = getMeta(db, "lastIndexedAt");
+    const lastPassMs = getMeta(db, "lastPassMs");
+    return c.json({
+      ...counts,
+      lastIndexedAt: lastIndexedAt ? Number(lastIndexedAt) : null,
+      lastPassMs: lastPassMs ? Number(lastPassMs) : null,
+    });
+  });
+
+  app.get("/api/live", (c) => c.json([...readLiveSessions().values()]));
+
+  app.get("/api/sessions", (c) => {
+    const cfg = loadConfig();
+    const url = new URL(c.req.url);
+    const p = url.searchParams;
+    const where: string[] = [];
+    const args: unknown[] = [];
+
+    const from = p.get("from");
+    const to = p.get("to");
+    if (from) {
+      where.push("COALESCE(last_activity_at, 0) >= ?");
+      args.push(Number(from));
+    }
+    if (to) {
+      where.push("COALESCE(last_activity_at, 0) <= ?");
+      args.push(Number(to));
+    }
+    const group = p.get("group");
+    if (group) {
+      where.push("project_group = ?");
+      args.push(group);
+    }
+    const q = p.get("q");
+    if (q) {
+      where.push("(COALESCE(cwd,'') LIKE ? OR COALESCE(ai_title,'') LIKE ? OR COALESCE(first_prompt,'') LIKE ? OR session_id LIKE ?)");
+      const like = `%${q}%`;
+      args.push(like, like, like, like);
+    }
+
+    const sortKey = SORTABLE[p.get("sort") ?? "lastActivity"] ?? "last_activity_at";
+    const dir = p.get("dir") === "asc" ? "ASC" : "DESC";
+    const limit = Math.min(Number(p.get("limit") ?? 200) || 200, 1000);
+    const offset = Math.max(Number(p.get("offset") ?? 0) || 0, 0);
+    const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+
+    const total = (db.prepare(`SELECT COUNT(*) AS n FROM session ${clause}`).get(...args) as { n: number }).n;
+    const rows = db
+      .prepare(`SELECT * FROM session ${clause} ORDER BY ${sortKey} ${dir} NULLS LAST LIMIT ? OFFSET ?`)
+      .all(...args, limit, offset) as SessionRecord[];
+    const groups = (db.prepare("SELECT DISTINCT project_group AS g FROM session ORDER BY g").all() as { g: string }[])
+      .map((r) => r.g)
+      .filter(Boolean);
+
+    const live = readLiveSessions();
+    const ctx: TitleContext = { boilerplate: getBoilerplate(db) };
+    const body: SessionsResponse = { sessions: rows.map((r) => toRow(r, cfg, live, ctx)), total, groups };
+    return c.json(body);
+  });
+
+  app.get("/api/sessions/:id", (c) => {
+    const cfg = loadConfig();
+    const id = c.req.param("id");
+    const rec = db.prepare("SELECT * FROM session WHERE session_id = ?").get(id) as SessionRecord | undefined;
+    if (!rec) return c.json({ error: "not found" }, 404);
+    const agents = db
+      .prepare("SELECT * FROM agent WHERE session_id = ? ORDER BY started_at")
+      .all(id) as AgentRecord[];
+    const series = db
+      .prepare("SELECT ts, context_tokens, output_tokens, model FROM request WHERE session_id = ? AND agent_id IS NULL ORDER BY ts")
+      .all(id);
+    const live = readLiveSessions();
+    const session = toRow(rec, cfg, live, { boilerplate: getBoilerplate(db) });
+    const agentRows: AgentRow[] = agents.map((a) => ({
+      agentId: a.agent_id,
+      sessionId: a.session_id,
+      parentAgentId: a.parent_agent_id,
+      spawnDepth: a.spawn_depth,
+      agentType: a.agent_type,
+      description: a.description,
+      startedAt: a.started_at,
+      lastActivityAt: a.last_activity_at,
+      apiCalls: a.api_calls,
+      peakContext: a.peak_context,
+      outputTokens: a.output_tokens,
+    }));
+    return c.json({
+      session,
+      agents: agentRows,
+      series,
+      contextLimit: session.contextLimit,
+    });
+  });
+
+  return app;
+}

@@ -1,0 +1,69 @@
+/** Types shared by the indexer, the HTTP API, and the web UI. */
+
+export type LiveStatus = "busy" | "idle" | "running" | "recent" | "ended";
+
+export interface SessionRow {
+  sessionId: string;
+  filePath: string;
+  cwd: string | null;
+  projectGroup: string;
+  gitBranch: string | null;
+  ccVersion: string | null;
+  entrypoint: string | null;
+  title: string | null;
+  startedAt: number | null;
+  lastActivityAt: number | null;
+  userTurns: number;
+  apiCalls: number;
+  peakContext: number;
+  finalContext: number;
+  activeSeconds: number;
+  models: string[];
+  /** Kept as four separate series: they differ ~10x in cost and must never be summed. */
+  outputTokens: number;
+  inputTokens: number;
+  cacheRead: number;
+  cacheCreation: number;
+  /** Resolved from config for this session's model; the denominator of the context %. */
+  contextLimit: number;
+  /** Totals including every descendant subagent. */
+  rollup: {
+    apiCalls: number;
+    peakContext: number;
+    outputTokens: number;
+    agentCount: number;
+  };
+  live: LiveStatus;
+  /** Present only while the session is live. */
+  liveName?: string;
+  pid?: number;
+}
+
+export interface AgentRow {
+  agentId: string;
+  sessionId: string;
+  parentAgentId: string | null;
+  spawnDepth: number;
+  agentType: string | null;
+  description: string | null;
+  startedAt: number | null;
+  lastActivityAt: number | null;
+  apiCalls: number;
+  peakContext: number;
+  outputTokens: number;
+}
+
+export interface SessionsResponse {
+  sessions: SessionRow[];
+  total: number;
+  groups: string[];
+}
+
+export interface IndexStatus {
+  indexedFiles: number;
+  sessions: number;
+  requests: number;
+  lastIndexedAt: number | null;
+  /** Wall-clock ms of the last completed index pass. */
+  lastPassMs: number | null;
+}
