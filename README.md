@@ -73,6 +73,9 @@ Logs go to `~/Library/Logs/claude-session-viewer/`. They only carry lifecycle li
 
 Three tabs, three altitudes on the same index:
 
+- **Activity** — a timeline of every session in the range, grouped by project, with
+  subagents drawn on a rail beneath their parent. Concurrent sessions stack, so you can
+  see at a glance how much was running at once. Click any bar for the detail panel.
 - **Overview** — estimated cost, KPI tiles, tokens over time, a day×hour activity heatmap,
   the distribution of peak context, and by-project / by-model breakdowns. Range presets,
   an hour/day/week/month bucket selector, and a project filter scope every panel.
@@ -188,8 +191,9 @@ cached per id.
 
 ## Status
 
-Milestones 1-3 are working: the indexer and Sessions table, live status, and the Overview
-dashboard with cost estimation. The Activity timeline (M4) is next; see `docs/design.md` §8.
+Milestones 1-4 are working: the indexer and Sessions table, live status, the Activity
+timeline, and the Overview dashboard with cost estimation. See `docs/design.md` §8 for
+what remains.
 
 ## Docs
 

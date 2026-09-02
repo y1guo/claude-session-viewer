@@ -495,7 +495,7 @@ The views are tiers on the same index, not alternatives:
 | Tier | View | Answers |
 |---|---|---|
 | 1 | **Sessions** | "What exactly happened in session X?" — source of truth, finest grain |
-| 2 | **Activity** | "What did my week look like?" — timeline, subagent fan-out *(M4)* |
+| 2 | **Activity** | "What did my week look like?" — timeline, subagent fan-out |
 | 3 | **Overview** | "How much, how often, trending where?" — KPIs + charts over a range |
 
 Cost is cross-cutting, not its own view: it appears per session, per bucket, per group,
@@ -592,8 +592,15 @@ four-series stack renders three of them as invisible slivers — the token chart
 in two, each with one honest scale, never a second y-axis. And the categorical palette is
 validated with the dataviz validator in both themes rather than eyeballed.
 
-**M4 — Activity.** The tier-2 view: SVG Gantt with nested subagents, brush, detail panel.
-The heatmap already landed in Overview.
+**M4 — Activity.** *(Done.)* The tier-2 view: an SVG Gantt with one swimlane per project
+group, greedy lane packing (sequential sessions share a lane, concurrent ones stack — the
+parallelism is the point), subagents on a thin rail under their parent at their real
+spawn/finish times, and click-through to the same detail panel the table uses.
+
+Two details worth keeping: bars are **clamped to the plot** and drawn at reduced opacity
+when the session began before the window, so clipping is visible rather than silently
+misleading; and the render is **capped at 400 sessions** with the omitted count shown,
+because a Gantt with thousands of bars is neither readable nor fast.
 
 **M5 — Polish & portability.** Config loading + group rules, `config.example.json`,
 presets, keyboard nav, README, launchd plist. Verify a **zero-config** run produces
