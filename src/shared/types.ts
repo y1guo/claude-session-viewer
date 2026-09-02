@@ -69,3 +69,33 @@ export interface IndexStatus {
   /** Wall-clock ms of the last completed index pass. */
   lastPassMs: number | null;
 }
+
+export interface TimelineAgent {
+  agentId: string;
+  agentType: string | null;
+  description: string | null;
+  startedAt: number;
+  endedAt: number;
+  apiCalls: number;
+}
+
+export interface TimelineSession {
+  sessionId: string;
+  title: string;
+  projectGroup: string;
+  startedAt: number;
+  endedAt: number;
+  apiCalls: number;
+  peakContext: number;
+  costUsd: number | null;
+  live: LiveStatus;
+  agents: TimelineAgent[];
+}
+
+export interface TimelineResponse {
+  sessions: TimelineSession[];
+  /** Sessions dropped by the render cap, so the UI can say so instead of lying. */
+  omitted: number;
+  from: number;
+  to: number;
+}

@@ -7,7 +7,14 @@ import { readLiveSessions, statusFor } from "./live.js";
 import { costOf } from "./pricing.js";
 import { computeStats, type Bucket } from "./stats.js";
 import { titleFor, type TitleContext } from "./title.js";
-import type { AgentRow, SessionRow, SessionsResponse } from "../shared/types.js";
+import type {
+  AgentRow,
+  SessionRow,
+  SessionsResponse,
+  TimelineAgent,
+  TimelineResponse,
+  TimelineSession,
+} from "../shared/types.js";
 
 interface SessionRecord {
   session_id: string;
@@ -155,6 +162,74 @@ export function createRoutes(db: DB): Hono {
     return c.json(
       computeStats(db, { from: num(p.get("from")), to: num(p.get("to")), group: p.get("group"), bucket }, cfg),
     );
+  });
+
+  app.get("/api/timeline", (c) => {
+    const cfg = loadConfig();
+    const p = new URL(c.req.url).searchParams;
+    const now = Date.now();
+    const from = Number(p.get("from")) || now - 7 * 24 * 3600_000;
+    const to = Number(p.get("to")) || now;
+    const group = p.get("group");
+    // A Gantt with thousands of bars is unreadable and slow; cap it and say how many
+    // were left out rather than silently truncating.
+    const cap = Math.min(Number(p.get("limit")) || 400, 1500);
+
+    const where = ["COALESCE(last_activity_at,0) >= ?", "COALESCE(started_at, last_activity_at, 0) <= ?"];
+    const args: unknown[] = [from, to];
+    if (group) {
+      where.push("project_group = ?");
+      args.push(group);
+    }
+    const clause = `WHERE ${where.join(" AND ")} AND started_at IS NOT NULL`;
+
+    const total = (db.prepare(`SELECT COUNT(*) AS n FROM session ${clause}`).get(...args) as { n: number }).n;
+    const rows = db
+      .prepare(`SELECT * FROM session ${clause} ORDER BY started_at DESC LIMIT ?`)
+      .all(...args, cap) as SessionRecord[];
+
+    const live = readLiveSessions();
+    const ctx: TitleContext = { boilerplate: getBoilerplate(db) };
+    const agentStmt = db.prepare(
+      `SELECT agent_id, agent_type, description, started_at, last_activity_at, api_calls
+       FROM agent WHERE session_id = ? AND started_at IS NOT NULL ORDER BY started_at`,
+    );
+
+    const sessions: TimelineSession[] = rows.map((r) => {
+      const row = toRow(r, cfg, live, ctx);
+      const agents = (
+        agentStmt.all(r.session_id) as {
+          agent_id: string;
+          agent_type: string | null;
+          description: string | null;
+          started_at: number | null;
+          last_activity_at: number | null;
+          api_calls: number;
+        }[]
+      ).map<TimelineAgent>((a) => ({
+        agentId: a.agent_id,
+        agentType: a.agent_type,
+        description: a.description,
+        startedAt: a.started_at ?? 0,
+        endedAt: a.last_activity_at ?? a.started_at ?? 0,
+        apiCalls: a.api_calls,
+      }));
+      return {
+        sessionId: row.sessionId,
+        title: row.title ?? row.sessionId.slice(0, 8),
+        projectGroup: row.projectGroup,
+        startedAt: r.started_at ?? 0,
+        endedAt: r.last_activity_at ?? r.started_at ?? 0,
+        apiCalls: row.apiCalls,
+        peakContext: row.peakContext,
+        costUsd: row.costUsd,
+        live: row.live,
+        agents,
+      };
+    });
+
+    const body: TimelineResponse = { sessions, omitted: Math.max(0, total - sessions.length), from, to };
+    return c.json(body);
   });
 
   app.get("/api/config", (c) => {
