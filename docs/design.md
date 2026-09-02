@@ -1,8 +1,9 @@
 # Claude Code Session Viewer — Design Doc
 
-Status: **scoping** (2026-09-01) · Author: drafted with Claude Opus 5
+Status: **M1 implemented** (2026-09-01) · Author: drafted with Claude Opus 5
 Repo decision: **resolved — new repo** (`y1guo/claude-session-viewer`), see §2.
-Scoping answers of 2026-09-01 folded in (§9). Implementation **not** started.
+Sections marked *(as built)* were revised after implementation, where measurement
+contradicted the original plan. M2–M6 are still ahead; see §8.
 
 A localhost web service that indexes `~/.claude/` and shows every Claude Code session:
 sortable table, subagent hierarchy, live/idle status, timeline visualization, and
@@ -177,9 +178,9 @@ for symlinking. I'd still push back — but it is workable.
 | Backend | **Hono** on Node | Tiny, typed, fine for a localhost read-only API. |
 | Store | **SQLite** (`better-sqlite3`) | Synchronous, no server, and it turns "stats over a date range grouped by week" into one `GROUP BY`. (`node:sqlite` is a zero-dependency alternative but still experimental; not worth the churn.) |
 | Frontend | **Vite + React + TS** | |
-| Table | **TanStack Table** | Sorting/filtering/grouping for ~6k rows without hand-rolling. |
-| Charts | **Recharts** for standard charts; hand-rolled **SVG** for the timeline | The timeline is a custom Gantt; a chart lib fights you there. Follow the `dataviz` skill for palette/axis conventions at implementation time. |
-| Watch | `chokidar` | `fs.watch` on macOS on 1,909 dirs is unreliable; chokidar handles it. |
+| Table | **hand-rolled** *(as built)* | Sorting, filtering and paging are all server-side, so a table library had nothing left to do. TanStack Table was planned and dropped as unused weight. |
+| Charts | hand-rolled **SVG** *(as built)* | M1 needs one sparkline. Revisit a chart library at M3 when the stats panels arrive; follow the `dataviz` skill then. |
+| Watch | **polling, no watcher** *(as built)* | chokidar v4 dropped its fsevents backend, so a recursive watch opens a file descriptor per directory — with ~1,900 project dirs that dies with `EMFILE` and takes the process down. Live sessions are polled every 2 s (a handful of files, located via the live registry) and a full sweep runs every 30 s. See §4.1. |
 
 ---
 
@@ -188,7 +189,7 @@ for symlinking. I'd still push back — but it is workable.
 ```
   ~/.claude/projects/**.jsonl ─┐
   ~/.claude/sessions/*.json  ──┼─▶  Indexer  ──▶  SQLite (~/.local/state/claude-session-viewer/index.db)
-  chokidar watch ──────────────┘   (tail-parse)         │
+  2s live poll / 30s sweep ────┘   (tail-parse)         │
                                                         ▼
                                    Hono API (127.0.0.1:7788)  ── SSE ──▶  React SPA
 ```
@@ -200,56 +201,112 @@ Single process; the SPA is served as static assets from the same origin. One com
 
 Transcripts are **append-only**, which is the whole design lever:
 
-- `files` table stores `path, size, mtime, bytes_parsed, last_line_uuid`.
-- On scan: `stat` each file. Unchanged → skip. Grew → **seek to `bytes_parsed` and parse
-  only the tail**. Shrank or mtime went backwards → treat as rewritten, re-parse whole.
-- Cold build: 4.8 s of parsing + SQLite inserts ≈ **10–15 s once**. Incremental refresh
-  after a new message: **single-digit ms**.
-- Watch events are debounced 250 ms and coalesced per file.
-- Version the schema (`PRAGMA user_version`); on a bump, drop and rebuild — it costs 15 s,
-  so migrations are never worth writing.
+- `file` table stores `path, size, mtime, bytes_parsed, session_id, agent_id, last_ts`.
+- On scan: `stat` each file. Unchanged → skip. Grew **with a forward mtime** → seek to
+  `bytes_parsed` and parse only the tail. Anything else — smaller, or an mtime that moved
+  backwards — is a rewrite: forget the file and re-read it whole.
+- **A rewrite must also reset the accumulated columns** (`user_turns`, `active_seconds`,
+  `started_at`, `last_activity_at`). Those are added to per parse rather than recomputed
+  from the `request` table, so without a reset a re-parse stacks on stale totals.
+- Cold build **~35 s measured** on a 1.4 GB / 6,200-file corpus; incremental sweep
+  **~430 ms**, nearly all of it `stat` calls. *(as built — the 10–15 s estimate was low.)*
+- Each target is parsed inside its own `try`: transcripts are deleted and rewritten
+  constantly, and the pass is one transaction, so an unguarded `ENOENT` would roll back
+  every file already parsed.
+- Version the schema (`PRAGMA user_version`); on a bump, drop and rebuild — a rebuild is
+  a one-off ~35 s, so migrations are never worth writing.
 - Never write to `~/.claude`. The DB lives in `~/.local/state/`. This is strictly a reader.
 
-### 4.2 Schema
+### 4.2 Schema *(as built — generated from `src/server/db.ts`)*
 
 ```sql
--- one row per real API call (deduped by message.id)  ~111k rows today
+CREATE TABLE file (
+  path          TEXT PRIMARY KEY,
+  size          INTEGER NOT NULL,
+  mtime         INTEGER NOT NULL,
+  bytes_parsed  INTEGER NOT NULL,
+  session_id    TEXT,
+  agent_id      TEXT,
+  last_ts       INTEGER
+);
+
 CREATE TABLE request (
-  message_id TEXT PRIMARY KEY,
-  session_id TEXT NOT NULL,
-  agent_id   TEXT,                -- NULL = main session; else subagent
-  ts         INTEGER NOT NULL,    -- epoch ms
-  model      TEXT,
-  input_tokens INTEGER, cache_read INTEGER, cache_creation INTEGER,
-  output_tokens INTEGER, thinking_tokens INTEGER,
-  context_tokens INTEGER,         -- input + cache_read + cache_creation (denormalized)
-  stop_reason TEXT, service_tier TEXT
+  message_id      TEXT PRIMARY KEY,
+  session_id      TEXT NOT NULL,
+  agent_id        TEXT,
+  source_file     TEXT NOT NULL,
+  ts              INTEGER NOT NULL,
+  model           TEXT,
+  input_tokens    INTEGER NOT NULL DEFAULT 0,
+  cache_read      INTEGER NOT NULL DEFAULT 0,
+  cache_creation  INTEGER NOT NULL DEFAULT 0,
+  output_tokens   INTEGER NOT NULL DEFAULT 0,
+  thinking_tokens INTEGER NOT NULL DEFAULT 0,
+  context_tokens  INTEGER NOT NULL DEFAULT 0,
+  stop_reason     TEXT,
+  service_tier    TEXT
 );
 CREATE INDEX request_ts ON request(ts);
 CREATE INDEX request_session ON request(session_id, ts);
+CREATE INDEX request_file ON request(source_file);
 
 CREATE TABLE session (
-  session_id TEXT PRIMARY KEY,
-  file_path TEXT, cwd TEXT, project_group TEXT, git_branch TEXT,
-  cc_version TEXT, entrypoint TEXT,           -- cli | sdk-cli
-  title TEXT,                                 -- ai-title, else first typed prompt (truncated)
-  started_at INTEGER, last_activity_at INTEGER,
-  user_turns INTEGER,                         -- typed/slash prompts only
-  api_calls INTEGER,
-  peak_context INTEGER, final_context INTEGER,
-  active_seconds INTEGER,                     -- see §5
-  models_json TEXT
+  session_id       TEXT PRIMARY KEY,
+  file_path        TEXT,
+  cwd              TEXT,
+  project_group    TEXT,
+  git_branch       TEXT,
+  cc_version       TEXT,
+  entrypoint       TEXT,
+  ai_title         TEXT,
+  first_prompt     TEXT,
+  pr_repository    TEXT,
+  pr_number        INTEGER,
+  enriched_title   TEXT,
+  enrich_key       TEXT,
+  enrich_attempted_at INTEGER,
+  started_at       INTEGER,
+  last_activity_at INTEGER,
+  user_turns       INTEGER NOT NULL DEFAULT 0,
+  active_seconds   INTEGER NOT NULL DEFAULT 0,
+  api_calls        INTEGER NOT NULL DEFAULT 0,
+  peak_context     INTEGER NOT NULL DEFAULT 0,
+  final_context    INTEGER NOT NULL DEFAULT 0,
+  output_tokens    INTEGER NOT NULL DEFAULT 0,
+  input_tokens     INTEGER NOT NULL DEFAULT 0,
+  cache_read       INTEGER NOT NULL DEFAULT 0,
+  cache_creation   INTEGER NOT NULL DEFAULT 0,
+  models           TEXT NOT NULL DEFAULT '[]',
+  rollup_calls     INTEGER NOT NULL DEFAULT 0,
+  rollup_peak      INTEGER NOT NULL DEFAULT 0,
+  rollup_output    INTEGER NOT NULL DEFAULT 0,
+  agent_count      INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX session_last ON session(last_activity_at DESC);
+CREATE INDEX session_group ON session(project_group);
 
-CREATE TABLE agent (                          -- subagents
-  agent_id TEXT PRIMARY KEY,
-  session_id TEXT, parent_agent_id TEXT, spawn_depth INTEGER,
-  agent_type TEXT, description TEXT, tool_use_id TEXT,
-  started_at INTEGER, last_activity_at INTEGER,
-  api_calls INTEGER, peak_context INTEGER
+CREATE TABLE agent (
+  agent_id         TEXT PRIMARY KEY,
+  session_id       TEXT NOT NULL,
+  parent_agent_id  TEXT,
+  spawn_depth      INTEGER NOT NULL DEFAULT 1,
+  agent_type       TEXT,
+  description      TEXT,
+  tool_use_id      TEXT,
+  started_at       INTEGER,
+  last_activity_at INTEGER,
+  api_calls        INTEGER NOT NULL DEFAULT 0,
+  peak_context     INTEGER NOT NULL DEFAULT 0,
+  output_tokens    INTEGER NOT NULL DEFAULT 0
 );
+CREATE INDEX agent_session ON agent(session_id);
 
-CREATE TABLE file (path TEXT PRIMARY KEY, size INTEGER, mtime INTEGER, bytes_parsed INTEGER);
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+
+-- Prompt lines that recur verbatim across many sessions. Automated harnesses open every
+-- session with the same preamble, which makes it useless as a title; this table is how we
+-- learn that from the data instead of hardcoding any particular tool's wording.
+CREATE TABLE boilerplate (line TEXT PRIMARY KEY, sessions INTEGER NOT NULL);
 ```
 
 `session`/`agent` are derived rollups — cheap to recompute from `request` after each
@@ -260,20 +317,29 @@ microseconds and always fresh.
 
 ### 4.3 Project grouping (this matters more than it sounds)
 
-6,106 sessions in one flat list is unusable, and 98% of them are `multica` task workdirs
+~1,980 sessions in one flat list is unusable, and most of them are `multica` task workdirs
 whose directory names are UUID soup. Grouping is what makes the table readable — and
 since `multica` sessions are in scope (§1.6), it has to *work* for them rather than hide
 them.
 
 **The default must work for someone who has never edited a config**, so grouping is
-derived automatically:
+derived automatically *(as built — the `.git`-walk plan below was replaced)*:
 
-1. Walk up from `cwd` to the nearest directory containing `.git`; the group is that
-   directory's name, prefixed by its parent (`HeyRevia/ace`, `y1guo/coding-agent-configs`).
-2. No git root → the group is the last two path segments.
-3. Identical labels from different roots are disambiguated by their parent path.
+The label is **the deepest path segment that actually names something** — skipping
+container directories (`workdir`, `src`, `checkout`, …) and opaque generated ids (any
+segment containing a run of 8+ hex characters, which catches uuids, `task-00309d4b6083`
+and `yig-1965-cbcebe39c7f9` alike, while leaving `patient360` and `coding-agent-configs`
+alone).
 
-This alone gives a usable table on any machine with zero configuration. Users who want
+A single segment rather than `parent/child` is the point: a repo lands in the *same*
+group whether it ran in a permanent checkout at `~/GitHub/Org/repo` or in a throwaway
+workspace at `.../<task-id>/workdir/repo`. The original `.git`-root plan produced
+`workdir/repo` for the latter and split the two apart. Measured on the real corpus this
+took the label count from **1,804 (useless) to 34**.
+
+The trade-off is that two same-named repos under different orgs collapse into one group.
+Checked against the real corpus: no such collision exists there, so the simpler rule
+stands; users who need `Org/repo` precision add a rule in config. Users who want
 different buckets override with regex rules, where named captures fill `{placeholders}`:
 
 ```json
@@ -317,7 +383,7 @@ exposes an **enricher** contract:
       "when": { "cwdMatches": "multica_workspaces" },    // which sessions it applies to
       "extract": "Your assigned issue ID is: (?<issueId>[0-9a-f-]{36})",
       "command": ["multica", "issue", "get", "{issueId}", "--output", "json"],
-      "titleFrom": "$.title",                            // JSONPath into the command's stdout
+      "titleFrom": "title",                              // dotted path into the command's JSON stdout
       "timeoutMs": 5000
     }
   ]
@@ -333,7 +399,12 @@ Rules the implementation must hold to:
   non-zero, the enricher is skipped and the title falls back down the §5 ladder. It must
   never block indexing, and it must never fail a page load.
 - **Cached in SQLite**, keyed by the extracted id, with the resolved title stored on the
-  session row. Resolve once, not per render.
+  session row. Resolve once, not per render. **Failures are recorded too** (an attempt
+  timestamp, retried after 24 h) — otherwise an enabled enricher whose binary is missing
+  re-spawns hundreds of processes on every pass, forever.
+- **Captures are validated before they become argv.** `execFile` with an argument vector
+  is immune to shell metacharacters, but a value beginning with `-` would still be read as
+  an *option* by the nominated command, so ids are restricted to identifier characters.
 - **Out of band.** Enrichment runs after the index pass, not inside it, so a slow or
   hanging CLI cannot delay the table.
 - **Generic.** `multica` is simply the first config entry, shipped in
@@ -344,12 +415,12 @@ Rules the implementation must hold to:
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/sessions?from&to&group&status&sort&q&limit&cursor` | table rows, server-sorted/filtered |
+| `GET /api/sessions?from&to&group&sort&dir&q&limit&offset` | table rows, server-sorted/filtered *(as built: `offset` paging; no `status` filter yet — liveness is computed after the query, so filtering on it is M2)* |
 | `GET /api/sessions/:id` | one session + its agent tree + per-request series |
 | `GET /api/timeline?from&to&group` | bars for the Gantt (sessions + nested agents) |
 | `GET /api/stats?from&to&bucket=hour\|day\|week\|month&group&by=model\|group` | bucketed aggregates |
 | `GET /api/live` | current `sessions/*.json` ∩ live pids |
-| `GET /api/events` (SSE) | `{type:"reindexed", sessionIds:[…]}` push |
+| `GET /api/events` (SSE) | *(as built)* named event `reindexed` with `{scope, parsed, ms}`; the client refetches rather than patching rows |
 
 All filter state lives in the URL query string so views are linkable and refresh-safe.
 
@@ -372,12 +443,14 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
   sessions the split was 5,991 without / 399 `sdk` / 12 `typed`. **Filtering to
   `typed` only would report 0 turns for every `multica` session** — the single easiest
   way to make this tool silently wrong.
-- **Title** — first hit in this ladder. Rungs 2 and 3 are driven by user config, so the
-  core carries no knowledge of any particular workflow (see §1.6, §4.4):
-  1. `ai-title` record, if any (interactive sessions only).
-  2. **Enricher result**, if an enabled enricher matched and resolved one (§4.4).
-  3. First `promptSource` prompt, with configured `boilerplatePatterns` stripped; if a
-     configured `extract` pattern matches, use its capture (e.g. `issue 01a05f07`).
+- **Title** — first hit in this ladder. Only rungs 1 and 3 involve config, so the core
+  carries no knowledge of any particular workflow (see §1.6, §4.4):
+  1. **Enricher result**, if an enabled enricher matched and resolved one (§4.4). *(as
+     built: an explicitly configured tracker title outranks a generated one.)*
+  2. `ai-title` record, if any (interactive sessions only).
+  3. First `promptSource` prompt, skipping **learned boilerplate** — lines that open many
+     different sessions carry no identity, so they are detected from the corpus itself and
+     skipped (`boilerplate` table). A configured `extract` pattern wins if one matches.
   4. `pr-link` record → `{prRepository}#{prNumber}`.
   5. Last meaningful path segment of `cwd` (the task/workdir id).
   6. Short session ID.
@@ -489,12 +562,13 @@ rows for files that vanish).
 
 **M1 — Indexer + table (the 80%).** Walker, tail-parser, dedupe, SQLite, sessions/agents
 rollup, liveness, `/api/sessions`, React table with sort/filter/expand.
-*Done when*: **all 6,106 sessions** (multica included) are listed with correct turns,
-peak context, group labels, and live status — with a non-degenerate title for the
-multica ones.
+*Done when*: **every session** (multica included) is listed with correct turns, peak
+context, group labels, and live status — with a non-degenerate title for the multica
+ones. Note the corpus is ~1,980 *sessions* across ~6,200 transcript **files**; the
+difference is ~4,230 subagent transcripts. **Done.**
 
-**M2 — Watch + live dashboard.** chokidar → incremental reindex → SSE → table updates
-without reload; busy/idle dot in the table **and** the standalone `/live` view (§6.2).
+**M2 — Live dashboard.** *(polling + SSE + the busy/idle dot landed with M1.)* Remaining:
+the standalone `/live` view (§6.2), and filtering/pinning the table by live status.
 
 **M3 — Stats.** `/api/stats` with bucketing, the four panels + scoreboard.
 
@@ -540,6 +614,8 @@ Resolved:
 
 Still open:
 
-- **Group collapse density.** Any group with thousands of rows needs a default collapse
-  (per-day? per-workspace?). Best decided once the table is real and Yi can see which
-  grouping he actually reaches for. **Defer to M1 review.**
+- **Group collapse density.** Now with numbers: **1,758 of ~1,980 sessions** land in the
+  single `multica_workspaces…` group — the ones whose cwd never moved into a repo. The
+  other 33 groups are small and readable. So the question is narrower than it was: what
+  should that one bucket collapse by (per day? per workspace?), and is a "Load more"
+  pager enough in the meantime? Best answered by using the table.

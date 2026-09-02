@@ -4,15 +4,19 @@ Written 2026-09-01 by Claude Opus 5, at the end of the investigation/design pass
 `~/GitHub/y1guo/coding-agent-configs`. This note exists so the next agent does not
 re-derive what has already been verified.
 
-## Current phase: scoping closed, awaiting Yi's go-ahead for M1
+## Current phase: M1 is built and reviewed; M2–M6 are open
 
-All five scoping questions were answered on 2026-09-01 and folded into
-[`design.md`](./design.md) §9. Two follow-ups are explicitly **deferred until after M1**
-(multica issue-title resolution, and how to collapse the 1,891-row multica group) —
-they need a real table to judge, not more speculation.
+Milestone 1 (indexer, SQLite, rollups, liveness, `/api/sessions`, React table) is
+implemented and running, plus two things pulled forward at Yi's request: live polling with
+SSE (M2) and the optional enricher (M6). 52 tests pass.
 
-**Do not start implementing until Yi says go.** When he does, M1 in `design.md` §8 is
-fully specified; start by writing the fixtures below as failing tests.
+A six-lane self-check ran against the M1 diff and its findings were applied — including
+three metric bugs that reproduce (accumulators not reset on rewrite, start/last-activity
+derived only from assistant records, and a hardcoded context limit in the table).
+
+**Before changing the indexer or any metric, read `design.md` §5 and §4.1.** Several
+sections there are marked *(as built)* because measurement contradicted the original
+plan; those are the truth, not the surrounding prose.
 
 ## What is decided
 
@@ -149,11 +153,25 @@ if the sessions have since been cleaned up.
 | SDK peak context | same file | **176,658** tokens |
 | Issue extraction | same file | issue `01a05f07-54b7-75dd-84d3-018f8eea47e9` |
 
-## First moves once green-lit
+## Traps that already bit, and are now guarded by tests
 
-Milestone 1 from `design.md` §8 — indexer, SQLite, sessions/agents rollup, liveness,
-`/api/sessions`, React table. M1 is the milestone that has to be *correct*; M2–M5 are
-additive. Start by writing the fixtures above as tests, then make them pass.
+Each of these was a real bug caught in review, not a hypothetical. If you touch the
+indexer, run `npm test` — these are the cases that matter:
+
+- **Accumulated vs recomputed columns.** `user_turns` and `active_seconds` are added to on
+  every parse; `api_calls` / `peak_context` are recomputed from the `request` table. A
+  rewritten transcript must reset the former, or a 2-turn session rewritten to 1 turn
+  reports 3.
+- **Start/last activity come from every record**, not just assistant ones. Deriving them
+  from the `request` table alone drifted by up to 50 minutes on the real corpus.
+- **`last_activity_at` must stay NULL**, never 0, for a session with no assistant record —
+  0 passes `COALESCE(last_activity_at,0) >= from` and hides the session from every filter.
+- **One unreadable file must not fail the pass.** The whole sweep is a single transaction;
+  an unguarded `ENOENT` rolls back everything already parsed.
+- **chokidar is not viable here** (v4 has no fsevents; ~1,900 dirs → `EMFILE` → the process
+  dies). Polling replaced it. Don't reintroduce a recursive watcher.
+- **The context limit is per session, from config.** Hardcoding 200k in the UI made every
+  percentage wrong for anyone running a long-context model.
 
 ## Hard constraints
 

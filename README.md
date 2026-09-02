@@ -1,15 +1,132 @@
 # claude-session-viewer
 
-A localhost web service for inspecting your Claude Code sessions: a sortable table of
-every session, subagent hierarchy, live/idle status, a timeline visualization, and
-token / context-window stats over a date range.
+A localhost web app for inspecting your Claude Code sessions: every session in a sortable
+table, subagent hierarchy, live busy/idle status, and token / context-window numbers you
+can trust.
 
-Reads `~/.claude/` read-only. Local-only, no telemetry, no network calls.
+Reads `~/.claude/` **read-only**. Local-only: no telemetry, and no outbound network calls
+in the default configuration.
+
+## Quick start
+
+```bash
+npm install
+npm start          # builds the UI, indexes, serves http://127.0.0.1:7788
+```
+
+The first index reads every transcript (~35s for a 1.4 GB history); after that it only
+reads the bytes appended since the last pass, so refreshes are milliseconds. No config
+file is needed — project groups and session titles are derived from the transcripts.
+
+For development, `npm run dev` runs the API and a Vite dev server with hot reload.
+
+## What it shows
+
+- **Table** — status dot, title, project group, start / last activity, active time, user
+  turns, API calls, peak context (with a % bar), output tokens, subagent count. Sortable
+  on every numeric column, filterable by group, time range, and free text.
+- **Detail panel** — own vs. with-subagents totals, the subagent tree with each agent's
+  type, description and usage, and a per-request context-growth plot that makes context
+  bloat visible.
+- **Live status** — `busy` / `idle` for interactive sessions, `running` for SDK ones,
+  read from Claude Code's own live-session registry and validated against the OS process
+  table, so a stale file or a recycled PID never shows a dead session as live.
+
+## How the numbers are defined
+
+These are easy to get subtly wrong, so they are pinned (see `docs/design.md` §5):
+
+- **API calls** — distinct `message.id`. Claude Code writes one line per content block,
+  each repeating the full usage object, so counting lines roughly doubles every total.
+- **Context tokens** — `input + cache_read + cache_creation`, i.e. what a request
+  occupied in the window. **Peak context** is the maximum across the session.
+- **Token spend** — kept and served as four separate series (input, cache-read,
+  cache-creation, output), never summed into one number; they differ ~10× in cost. The
+  table shows output today; the other three are in the API awaiting the stats panels.
+- **User turns** — `user` records that carry a `promptSource` (`typed`, `slash`, or
+  `sdk`). Records without one are tool results.
+- **Active time** — the sum of gaps between records shorter than `activeGapSeconds`
+  (default 5 min), so a session left open overnight doesn't read as an all-nighter.
+- **Own vs. rollup** — subagent transcripts live in separate files and never appear in
+  the parent, so both totals are shown and labelled.
+
+## Configuration (optional)
+
+Copy `config.example.json` to `~/.config/claude-session-viewer/config.json`. Everything
+in it is optional:
+
+- `modelContextLimits` — used for the peak-context %. Transcripts record `claude-opus-5`
+  with no hint of a long-context variant, so set the limit you actually run.
+- `groups` — override the automatic project grouping with regex rules.
+- `titleExtractors` — pull a title out of the first prompt with a regex.
+- `enrichers` — **disabled by default.** Resolve an id found in the first prompt into a
+  human title by running a command you nominate. See below.
+
+### Automatic grouping and titles
+
+With no configuration, a session is grouped by the deepest meaningful segment of its
+`cwd` — skipping container directories (`workdir`, `src`, …) and opaque generated ids —
+so a repo lands in the same group whether it was a permanent checkout or a throwaway
+agent workspace.
+
+Titles come from the first available of: an enricher result, the session's own generated
+title, the first prompt, a linked PR, the working directory, the session id. Prompt lines
+that open *many different sessions* are detected as boilerplate and skipped
+automatically, which keeps fleets of automated sessions from all sharing one useless
+title. That detection is learned from your data — nothing about any particular tool is
+hardcoded.
+
+### Enrichers
+
+An enricher extracts an id from a session's first prompt and asks an external command to
+turn it into a title:
+
+```json
+{
+  "name": "my-tracker",
+  "enabled": true,
+  "when": { "cwdMatches": "agent_workspaces" },
+  "extract": "Your assigned issue ID is: (?<issueId>[0-9a-f-]{36})",
+  "command": ["my-cli", "issue", "get", "{issueId}", "--output", "json"],
+  "titleFrom": "title",
+  "prefixFrom": "identifier"
+}
+```
+
+Enabling one means that command runs on your machine and may reach the network — it is
+the only thing in this app that can. A missing binary, a timeout, or a non-zero exit is
+a skipped enrichment, never an error. Commands are spawned as argv with no shell, and
+arguments come only from regex captures, never from raw transcript text. Results are
+cached per id.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm start` | Build the UI and serve on 127.0.0.1:7788 |
+| `npm run dev` | API + Vite dev server with hot reload |
+| `npm test` | Test suite |
+| `npm run typecheck` | Type-check server and web |
+| `npm run index` | One-shot index pass (useful for timing) |
+| `npm run regroup` | Re-apply group rules after editing config, without re-indexing |
+| `npm run verify` | Spot-check the index against fixtures measured on the author's machine (skips cleanly elsewhere) |
+
+## Notes
+
+- The index lives in `~/.local/state/claude-session-viewer/index.db`. Deleting it is
+  safe; it rebuilds from the transcripts.
+- The index mirrors the filesystem: if you delete a transcript, it leaves the viewer too.
+- It binds `127.0.0.1` only and rejects requests whose `Host` header isn't loopback, so a
+  web page can't reach it by DNS rebinding. There is no auth and it serves your own prompt
+  text — do not put it on `0.0.0.0`.
 
 ## Status
 
-**Scoping.** Design is drafted; implementation has not started.
+Milestone 1 (indexer, API, table) is working. Stats panels and the timeline view are
+next; see `docs/design.md` §8.
 
-- [`docs/design.md`](docs/design.md) — design doc, including verified facts about the
-  on-disk session format and pinned metric definitions.
-- [`docs/HANDOFF.md`](docs/HANDOFF.md) — handoff notes and open questions.
+## Docs
+
+- [`docs/design.md`](docs/design.md) — design, measured facts about the on-disk format,
+  and the reasoning behind each metric definition.
+- [`docs/HANDOFF.md`](docs/HANDOFF.md) — findings, traps, and verification fixtures.
