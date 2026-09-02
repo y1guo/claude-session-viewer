@@ -5,13 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Claude Session Viewer</title>
     <!--
-      Inline SVG favicon: three stacked bars of different lengths, echoing the Activity
-      timeline. Inline so it costs no request and nothing has to be served from disk.
+      Inline SVG favicon: a terminal prompt in Claude's terracotta — this is a viewer for
+      Claude Code sessions, so the icon should say so at a glance. Deliberately NOT
+      Anthropic's logo mark: that is their trademark and this is a third-party tool.
+      Inline as a data URI so it costs no request and there is no file to serve or lose.
     -->
-    <link
-      rel="icon"
-      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232a78d6'/%3E%3Cg fill='%23ffffff'%3E%3Crect x='6' y='9' width='20' height='3.5' rx='1.75'/%3E%3Crect x='6' y='15' width='12' height='3.5' rx='1.75'/%3E%3Crect x='6' y='21' width='17' height='3.5' rx='1.75'/%3E%3C/g%3E%3C/svg%3E"
-    />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23D97757'/%3E%3Cpath d='M9 11 L15 16 L9 21' fill='none' stroke='%23ffffff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='17' y='19.4' width='8' height='3.2' rx='1.6' fill='%23ffffff'/%3E%3C/svg%3E" />
   </head>
   <body>
     <div id="root"></div>
