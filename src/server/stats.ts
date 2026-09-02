@@ -33,7 +33,10 @@ const EMPTY = (): TokenTotals => ({
   costUsd: null,
 });
 
-/** Fold one model's row into a running total, keeping cost null until something prices. */
+/**
+ * Fold one model's row into a running total, keeping cost null until something prices.
+ * Must price identically to the stored per-session cost in db.recomputeSession.
+ */
 function accumulate(into: TokenTotals, row: RawRow, cfg: Config): void {
   into.apiCalls += row.calls;
   into.inputTokens += row.input_tokens;

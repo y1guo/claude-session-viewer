@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { LiveStatus, TimelineResponse, TimelineSession } from "../shared/types.js";
 import { useTooltip } from "./charts.js";
 import { Detail } from "./Detail.js";
-import { duration, tokens } from "./format.js";
+import { duration, tokens, usd } from "./format.js";
 
 const RANGES = [
   { label: "6h", ms: 6 * 3600_000 },
@@ -71,7 +71,7 @@ function tickMarks(from: number, to: number): { at: number; label: string }[] {
   return out;
 }
 
-export default function Activity({ groups }: { groups: string[] }): JSX.Element {
+export default function Activity({ groups, showCost }: { groups: string[]; showCost: boolean }): JSX.Element {
   const [range, setRange] = useState("24h");
   const [group, setGroup] = useState("");
   const [data, setData] = useState<TimelineResponse | null>(null);
@@ -221,7 +221,7 @@ export default function Activity({ groups }: { groups: string[] }): JSX.Element 
                   { label: "API calls", value: s.apiCalls.toLocaleString() },
                   { label: "Peak context", value: tokens(s.peakContext) },
                   ...(s.agents.length ? [{ label: "Subagents", value: String(s.agents.length) }] : []),
-                  ...(s.costUsd !== null ? [{ label: "Est. cost", value: `$${s.costUsd.toFixed(2)}` }] : []),
+                  ...(showCost && s.costUsd !== null ? [{ label: "Est. cost", value: usd(s.costUsd) }] : []),
                 ];
                 return (
                   <g key={s.sessionId}>
@@ -284,7 +284,7 @@ export default function Activity({ groups }: { groups: string[] }): JSX.Element 
 
       {data.sessions.length === 0 && <p className="pad muted">No sessions in this range.</p>}
       {node}
-      {selected && <Detail id={selected} onClose={() => setSelected(null)} />}
+      {selected && <Detail id={selected} showCost={showCost} onClose={() => setSelected(null)} />}
     </div>
   );
 }

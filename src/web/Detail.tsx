@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AgentRow } from "../shared/types.js";
 import { fetchSession, type SessionDetail } from "./api.js";
-import { absolute, duration, tokens } from "./format.js";
+import { absolute, duration, tokens, usd } from "./format.js";
 
 function AgentTree({ agents }: { agents: AgentRow[] }): JSX.Element {
   if (agents.length === 0) return <p className="muted pad">No subagents.</p>;
@@ -42,7 +42,7 @@ function AgentTree({ agents }: { agents: AgentRow[] }): JSX.Element {
   );
 }
 
-export function Detail({ id, onClose }: { id: string; onClose: () => void }): JSX.Element {
+export function Detail({ id, showCost, onClose }: { id: string; showCost: boolean; onClose: () => void }): JSX.Element {
   const [data, setData] = useState<SessionDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -97,6 +97,18 @@ export function Detail({ id, onClose }: { id: string; onClose: () => void }): JS
           <span className="stat-label">Turns</span>
           <span className="stat-value">{s.userTurns}</span>
         </div>
+        {showCost && s.rollup.costUsd !== null && (
+          <>
+            <div>
+              <span className="stat-label">Own cost</span>
+              <span className="stat-value">{usd(s.costUsd)}</span>
+            </div>
+            <div>
+              <span className="stat-label">With subagents</span>
+              <span className="stat-value">{usd(s.rollup.costUsd)}</span>
+            </div>
+          </>
+        )}
       </div>
 
       <p className="muted small">

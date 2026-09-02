@@ -280,7 +280,11 @@ CREATE TABLE session (
   rollup_calls     INTEGER NOT NULL DEFAULT 0,
   rollup_peak      INTEGER NOT NULL DEFAULT 0,
   rollup_output    INTEGER NOT NULL DEFAULT 0,
-  agent_count      INTEGER NOT NULL DEFAULT 0
+  agent_count      INTEGER NOT NULL DEFAULT 0,
+  -- Estimated USD. Stored rather than computed per request so the table can sort on it;
+  -- recomputed whenever the price table changes (see indexer.pricingSignature).
+  cost_usd         REAL,
+  rollup_cost_usd  REAL
 );
 CREATE INDEX session_last ON session(last_activity_at DESC);
 CREATE INDEX session_group ON session(project_group);
@@ -471,10 +475,16 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
 - **Rollup vs own**: every session shows `own` (main transcript) and `with subagents`
   (+ all descendants), clearly labeled.
 
-**Cost in $ is deliberately out of scope for v1.** It needs a hand-maintained price
-table, per-model cache multipliers, and it's wrong the day pricing changes — and on a
-subscription it doesn't reflect anything you're billed. Revisit as v2 behind a config
-flag if you want it.
+- **Estimated cost** — summed **per model** over the session's requests, with cache writes
+  at 1.25x input and cache reads at 0.1x. Stored on the session row (so the table can sort
+  on it) as two numbers: `cost_usd` for the session's own requests and `rollup_cost_usd`
+  including every subagent. A model with no known price contributes **nothing** rather than
+  a guess, so a partially-priced session reports a partial figure. Priced at Anthropic API
+  **list rates**: on a subscription this is a yardstick for comparing sessions, not a bill —
+  and the UI says so next to the number, not in a footnote. `showCost: false` hides it
+  everywhere. Because the value is stored, a change to the price table *or to the formula*
+  must invalidate it: `indexer.pricingSignature` fingerprints the merged table, the cache
+  multipliers, and `PRICING_REVISION`, and re-prices every session when it moves.
 
 ---
 

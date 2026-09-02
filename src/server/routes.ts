@@ -4,7 +4,6 @@ import { contextLimitFor, loadConfig } from "./config.js";
 import type { DB } from "./db.js";
 import { getBoilerplate, getMeta } from "./db.js";
 import { readLiveSessions, statusFor } from "./live.js";
-import { costOf } from "./pricing.js";
 import { computeStats, type Bucket } from "./stats.js";
 import { titleFor, type TitleContext } from "./title.js";
 import type {
@@ -45,6 +44,8 @@ interface SessionRecord {
   rollup_peak: number;
   rollup_output: number;
   agent_count: number;
+  cost_usd: number | null;
+  rollup_cost_usd: number | null;
 }
 
 const SORTABLE: Record<string, string> = {
@@ -57,6 +58,7 @@ const SORTABLE: Record<string, string> = {
   active: "active_seconds",
   group: "project_group",
   agents: "agent_count",
+  cost: "rollup_cost_usd",
 };
 
 interface AgentRecord {
@@ -109,21 +111,13 @@ function toRow(r: SessionRecord, cfg: Config, live: ReturnType<typeof readLiveSe
     cacheRead: r.cache_read,
     cacheCreation: r.cache_creation,
     contextLimit: contextLimitFor(models[0] ?? null, cfg),
-    costUsd: costOf(
-      models[0] ?? null,
-      {
-        inputTokens: r.input_tokens,
-        cacheCreation: r.cache_creation,
-        cacheRead: r.cache_read,
-        outputTokens: r.output_tokens,
-      },
-      cfg,
-    ),
+    costUsd: r.cost_usd,
     rollup: {
       apiCalls: r.rollup_calls,
       peakContext: r.rollup_peak,
       outputTokens: r.rollup_output,
       agentCount: r.agent_count,
+      costUsd: r.rollup_cost_usd,
     },
     live: statusFor(r.session_id, r.last_activity_at, live),
     ...(liveEntry ? { liveName: liveEntry.name ?? undefined, pid: liveEntry.pid } : {}),
@@ -222,7 +216,7 @@ export function createRoutes(db: DB): Hono {
         endedAt: r.last_activity_at ?? r.started_at ?? 0,
         apiCalls: row.apiCalls,
         peakContext: row.peakContext,
-        costUsd: row.costUsd,
+        costUsd: row.rollup.costUsd,
         live: row.live,
         agents,
       };
@@ -270,7 +264,10 @@ export function createRoutes(db: DB): Hono {
       args.push(like, like, like, like);
     }
 
-    const sortKey = SORTABLE[p.get("sort") ?? "lastActivity"] ?? "last_activity_at";
+    // Own-property check: a bare `SORTABLE[key]` resolves prototype keys like
+    // "constructor", whose stringified function body then lands in the ORDER BY.
+    const requestedSort = p.get("sort") ?? "lastActivity";
+    const sortKey = Object.hasOwn(SORTABLE, requestedSort) ? SORTABLE[requestedSort]! : "last_activity_at";
     const dir = p.get("dir") === "asc" ? "ASC" : "DESC";
     const limit = Math.min(Number(p.get("limit") ?? 200) || 200, 1000);
     const offset = Math.max(Number(p.get("offset") ?? 0) || 0, 0);

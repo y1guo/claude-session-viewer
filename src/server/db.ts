@@ -1,12 +1,14 @@
 import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import type { Config } from "./config.js";
 import type { ParsedRequest } from "./parse.js";
+import { costOf } from "./pricing.js";
 
 export type DB = Database.Database;
 
 /** Bumping this drops and rebuilds the index — a full rebuild costs ~15s, so migrations aren't worth writing. */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 const SCHEMA = `
 CREATE TABLE file (
@@ -69,7 +71,11 @@ CREATE TABLE session (
   rollup_calls     INTEGER NOT NULL DEFAULT 0,
   rollup_peak      INTEGER NOT NULL DEFAULT 0,
   rollup_output    INTEGER NOT NULL DEFAULT 0,
-  agent_count      INTEGER NOT NULL DEFAULT 0
+  agent_count      INTEGER NOT NULL DEFAULT 0,
+  -- Estimated USD. Stored rather than computed per request so the table can sort on it;
+  -- recomputed whenever the price table changes (see indexer.pricingSignature).
+  cost_usd         REAL,
+  rollup_cost_usd  REAL
 );
 CREATE INDEX session_last ON session(last_activity_at DESC);
 CREATE INDEX session_group ON session(project_group);
@@ -184,7 +190,7 @@ export function resetAccumulators(db: DB, sessionId: string): void {
  * record in the transcript (indexer), not just the assistant ones this table holds, so
  * narrowing to the request range would lose activity that produced no API call.
  */
-export function recomputeSession(db: DB, sessionId: string): void {
+export function recomputeSession(db: DB, sessionId: string, cfg: Config): void {
   const own = db.prepare(`
     SELECT COUNT(*) AS calls, COALESCE(MAX(context_tokens),0) AS peak,
            COALESCE(SUM(output_tokens),0) AS output,
@@ -216,11 +222,50 @@ export function recomputeSession(db: DB, sessionId: string): void {
 
   const agents = db.prepare("SELECT COUNT(*) AS n FROM agent WHERE session_id = ?").get(sessionId) as { n: number };
 
+  // Cost must be summed PER MODEL — a session that ran Sonnet and then Opus priced wholly
+  // at either one is wrong — and reported both for the session alone and including its
+  // subagents, whose tokens live in separate transcripts entirely.
+  //
+  // This must price identically to stats.accumulate(), which folds the same numbers live
+  // for /api/stats: if the two ever diverge, the table and the Overview disagree about the
+  // same sessions. The `ts > 0` filter is here for exactly that reason — stats.ts excludes
+  // untimestamped rows, so this must too.
+  const priceRows = db.prepare(`
+    SELECT model, agent_id IS NULL AS own,
+           COALESCE(SUM(input_tokens),0) AS input_tokens,
+           COALESCE(SUM(cache_read),0) AS cache_read,
+           COALESCE(SUM(cache_creation),0) AS cache_creation,
+           COALESCE(SUM(output_tokens),0) AS output_tokens
+    FROM request WHERE session_id = ? AND ts > 0 GROUP BY model, own
+  `).all(sessionId) as {
+    model: string | null; own: number;
+    input_tokens: number; cache_read: number; cache_creation: number; output_tokens: number;
+  }[];
+
+  let ownCost: number | null = null;
+  let rollupCost: number | null = null;
+  for (const row of priceRows) {
+    const cost = costOf(
+      row.model,
+      {
+        inputTokens: row.input_tokens,
+        cacheCreation: row.cache_creation,
+        cacheRead: row.cache_read,
+        outputTokens: row.output_tokens,
+      },
+      cfg,
+    );
+    if (cost === null) continue;
+    rollupCost = (rollupCost ?? 0) + cost;
+    if (row.own) ownCost = (ownCost ?? 0) + cost;
+  }
+
   db.prepare(`
     UPDATE session SET
       api_calls = ?, peak_context = ?, output_tokens = ?, final_context = ?,
       input_tokens = ?, cache_read = ?, cache_creation = ?,
       models = ?, rollup_calls = ?, rollup_peak = ?, rollup_output = ?, agent_count = ?,
+      cost_usd = ?, rollup_cost_usd = ?,
       started_at = CASE
         WHEN ? IS NULL THEN started_at
         WHEN started_at IS NULL THEN ?
@@ -235,6 +280,7 @@ export function recomputeSession(db: DB, sessionId: string): void {
     own.input_sum, own.cache_read_sum, own.cache_creation_sum,
     JSON.stringify(models.map((m) => m.model)),
     roll.calls, roll.peak, roll.output, agents.n,
+    ownCost, rollupCost,
     own.first_ts, own.first_ts, own.first_ts,
     own.last_ts, own.last_ts, own.last_ts,
     sessionId,

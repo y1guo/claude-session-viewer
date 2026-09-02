@@ -35,3 +35,13 @@ export function absolute(ts: number | null): string {
     minute: "2-digit",
   });
 }
+
+/** Compact USD. Sub-cent amounts read as "<$0.01" rather than a misleading "$0.00". */
+export function usd(n: number | null | undefined): string {
+  if (n === null || n === undefined) return "—";
+  if (n === 0) return "$0";
+  if (n < 0.01) return "<$0.01";
+  if (n >= 1000) return `$${Math.round(n).toLocaleString()}`;
+  if (n >= 10) return `$${n.toFixed(1)}`;
+  return `$${n.toFixed(2)}`;
+}

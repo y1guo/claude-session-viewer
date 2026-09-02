@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { IndexStatus, LiveStatus, SessionRow } from "../shared/types.js";
 import { fetchSessions, fetchStatus, subscribe, type SessionQuery } from "./api.js";
-import { absolute, duration, relative, tokens } from "./format.js";
+import { absolute, duration, relative, tokens, usd } from "./format.js";
 import Activity from "./Activity.js";
 import { Detail } from "./Detail.js";
 import Overview from "./Overview.js";
@@ -23,11 +23,12 @@ const COLUMNS = [
   { key: "calls", label: "Calls", sortable: true },
   { key: "peak", label: "Peak context", sortable: true },
   { key: "output", label: "Output", sortable: true },
+  { key: "cost", label: "Est. cost", sortable: true },
   { key: "agents", label: "Agents", sortable: true },
 ] as const;
 
 const PAGE = 300;
-const NUMERIC = new Set(["turns", "calls", "peak", "output", "active", "agents"]);
+const NUMERIC = new Set(["turns", "calls", "peak", "output", "active", "agents", "cost"]);
 
 const STATUS_LABEL: Record<LiveStatus, string> = {
   busy: "Busy",
@@ -55,7 +56,7 @@ function ContextBar({ peak, limit }: { peak: number; limit: number }): JSX.Eleme
   );
 }
 
-function SessionsView(): JSX.Element {
+function SessionsView({ showCost }: { showCost: boolean }): JSX.Element {
   const [rows, setRows] = useState<SessionRow[]>([]);
   const [total, setTotal] = useState(0);
   const [groups, setGroups] = useState<string[]>([]);
@@ -120,6 +121,12 @@ function SessionsView(): JSX.Element {
 
   const liveCount = rows.filter((r) => r.live === "busy" || r.live === "idle" || r.live === "running").length;
 
+  // Hiding cost must also drop it as a sort key, or the table sorts by an invisible column.
+  const columns = COLUMNS.filter((c) => c.key !== "cost" || showCost);
+  useEffect(() => {
+    if (!showCost && sort === "cost") setSort("lastActivity");
+  }, [showCost, sort]);
+
   const toggleSort = (key: string): void => {
     if (sort === key) setDir(dir === "desc" ? "asc" : "desc");
     else {
@@ -159,6 +166,12 @@ function SessionsView(): JSX.Element {
           {liveCount > 0 && ` · ${liveCount} live`}
           {status && ` · ${status.requests.toLocaleString()} API calls indexed · last pass ${status.lastPassMs}ms`}
         </p>
+        {showCost && (
+          <p className="muted small caveat">
+            Est. cost includes each session's subagents and is priced at Anthropic API list
+            rates — a yardstick for comparing sessions, not a subscription bill.
+          </p>
+        )}
       </header>
 
       <div className="table-scroll">
@@ -166,7 +179,7 @@ function SessionsView(): JSX.Element {
         <thead>
           <tr>
             <th className="dot-col" />
-            {COLUMNS.map((c) => (
+            {columns.map((c) => (
               <th
                 key={c.key}
                 className={`${c.sortable ? "sortable" : ""} ${NUMERIC.has(c.key) ? "num" : ""}`}
@@ -204,6 +217,18 @@ function SessionsView(): JSX.Element {
                 <ContextBar peak={r.peakContext} limit={r.contextLimit} />
               </td>
               <td className="num">{tokens(r.outputTokens)}</td>
+              {showCost && (
+                <td
+                  className="num"
+                  title={
+                    r.rollup.agentCount > 0
+                      ? `own ${usd(r.costUsd)} · with subagents ${usd(r.rollup.costUsd)}`
+                      : undefined
+                  }
+                >
+                  {usd(r.rollup.costUsd)}
+                </td>
+              )}
               <td className="num">{r.rollup.agentCount || ""}</td>
             </tr>
           ))}
@@ -217,7 +242,7 @@ function SessionsView(): JSX.Element {
           Load {Math.min(PAGE, total - rows.length)} more ({total - rows.length} remaining)
         </button>
       )}
-      {selected && <Detail id={selected} onClose={() => setSelected(null)} />}
+      {selected && <Detail id={selected} showCost={showCost} onClose={() => setSelected(null)} />}
     </>
   );
 }
@@ -260,8 +285,8 @@ export default function App(): JSX.Element {
           </button>
         ))}
       </div>
-      {view === "sessions" && <SessionsView />}
-      {view === "activity" && <Activity groups={config.groups} />}
+      {view === "sessions" && <SessionsView showCost={config.showCost} />}
+      {view === "activity" && <Activity groups={config.groups} showCost={config.showCost} />}
       {view === "overview" && <Overview groups={config.groups} showCost={config.showCost} />}
     </div>
   );

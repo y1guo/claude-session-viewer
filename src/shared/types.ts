@@ -34,6 +34,8 @@ export interface SessionRow {
     peakContext: number;
     outputTokens: number;
     agentCount: number;
+    /** Estimated USD including every descendant subagent. */
+    costUsd: number | null;
   };
   live: LiveStatus;
   /** Present only while the session is live. */

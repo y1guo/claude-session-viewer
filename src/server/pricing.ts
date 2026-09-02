@@ -20,7 +20,15 @@ export interface ModelPrice {
   output: number;
 }
 
-/** Cache writes cost more than fresh input, cache reads far less. */
+/**
+ * Bump whenever `costOf`'s FORMULA changes (not the price table — that is fingerprinted
+ * from its own values). Session costs are stored in SQLite, so without this a change to
+ * the multipliers below would leave every stored number silently computed under rules
+ * that no longer exist. See indexer.pricingSignature.
+ */
+export const PRICING_REVISION = 1;
+
+/** Cache writes cost more than fresh input, cache reads far less. Covered by PRICING_REVISION. */
 export const CACHE_WRITE_MULTIPLIER = 1.25;
 export const CACHE_READ_MULTIPLIER = 0.1;
 

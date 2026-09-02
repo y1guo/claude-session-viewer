@@ -101,6 +101,7 @@ button:hover { border-color: var(--accent); }
 input[type="search"] { min-width: 240px; flex: 1; max-width: 420px; }
 
 header p { margin: 8px 0 14px; }
+header p.caveat { margin: -8px 0 14px; max-width: 78ch; }
 
 /* --- table --- */
 .table-scroll { overflow-x: auto; border-radius: 6px; }

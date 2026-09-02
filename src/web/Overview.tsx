@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { BarList, Heatmap, Histogram, SERIES_VARS, StackedColumns, type StackSeries } from "./charts.js";
-import { duration, tokens } from "./format.js";
+import { duration, tokens, usd } from "./format.js";
 import type { StatsResponse } from "../shared/stats.js";
 
 const RANGES = [
@@ -12,9 +12,6 @@ const RANGES = [
 ];
 
 const BUCKETS = ["hour", "day", "week", "month"] as const;
-
-const usd = (n: number | null): string =>
-  n === null ? "—" : n >= 100 ? `$${Math.round(n).toLocaleString()}` : `$${n.toFixed(2)}`;
 
 export default function Overview({ groups, showCost }: { groups: string[]; showCost: boolean }): JSX.Element {
   const [range, setRange] = useState("7d");

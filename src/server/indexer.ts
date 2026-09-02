@@ -5,6 +5,7 @@ import { loadConfig } from "./config.js";
 import { groupFor } from "./group.js";
 import { parseFile } from "./parse.js";
 import { projectsDir } from "./paths.js";
+import { CACHE_READ_MULTIPLIER, CACHE_WRITE_MULTIPLIER, DEFAULT_PRICING, PRICING_REVISION } from "./pricing.js";
 import {
   type DB,
   type FileState,
@@ -12,6 +13,7 @@ import {
   deleteSession,
   forgetFile,
   getFileStates,
+  getMeta,
   insertRequests,
   recomputeAgent,
   recomputeBoilerplate,
@@ -240,11 +242,40 @@ function applyTargets(
 
   for (const agentId of touchedAgents) recomputeAgent(db, agentId);
   for (const sessionId of touchedSessions) {
-    if (sessionExists.get(sessionId)) recomputeSession(db, sessionId);
+    if (sessionExists.get(sessionId)) recomputeSession(db, sessionId, cfg);
   }
   applyGroups(db, cfg, touchedSessions);
 
   return { parsed, removed };
+}
+
+/**
+ * A fingerprint of the effective price table. Cost is stored on the session row so the
+ * table can sort on it, which means an edit to `modelPricing` has to invalidate it —
+ * otherwise the numbers silently reflect yesterday's prices.
+ */
+function pricingSignature(cfg: Config): string {
+  const table = { ...DEFAULT_PRICING, ...(cfg.modelPricing ?? {}) };
+  // Sorted so merely reordering keys in the config file is not a "change".
+  const sorted = Object.fromEntries(Object.entries(table).sort(([a], [b]) => a.localeCompare(b)));
+  return JSON.stringify({
+    rev: PRICING_REVISION,
+    cacheWrite: CACHE_WRITE_MULTIPLIER,
+    cacheRead: CACHE_READ_MULTIPLIER,
+    table: sorted,
+  });
+}
+
+/** Re-price every session, for when the price table changed under us. */
+function repriceAll(db: DB, cfg: Config): number {
+  const ids = (db.prepare("SELECT session_id FROM session").all() as { session_id: string }[]).map(
+    (r) => r.session_id,
+  );
+  const run = db.transaction(() => {
+    for (const id of ids) recomputeSession(db, id, cfg);
+  });
+  run();
+  return ids.length;
 }
 
 /**
@@ -258,6 +289,16 @@ export function indexOnce(db: DB, cfg: Config = loadConfig()): IndexResult {
   const run = db.transaction(() => applyTargets(db, cfg, targets, known, true));
   const { parsed, removed } = run();
   if (parsed > 0 || removed > 0) recomputeBoilerplate(db);
+
+  // A database with no recorded signature was just built with the current prices, so
+  // there is nothing to re-price — only a genuine change from a known previous value is.
+  const signature = pricingSignature(cfg);
+  const previous = getMeta(db, "pricingSignature");
+  if (previous !== null && previous !== signature) {
+    const n = repriceAll(db, cfg);
+    if (n > 0) console.log(`re-priced ${n} sessions after a pricing change`);
+  }
+  if (previous !== signature) setMeta(db, "pricingSignature", signature);
   setMeta(db, "lastIndexedAt", String(Date.now()));
   const ms = Date.now() - started;
   setMeta(db, "lastPassMs", String(ms));

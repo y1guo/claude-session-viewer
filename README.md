@@ -84,9 +84,9 @@ Three tabs, three altitudes on the same index:
 ### Sessions
 
 - **Table** — status dot, title, project group, start / last activity, active time, user
-  turns, API calls, peak context (with a % bar), output tokens, subagent count. Sortable
-  on every numeric column, filterable by group, time range, and free text.
-- **Detail panel** — own vs. with-subagents totals, the subagent tree with each agent's
+  turns, API calls, peak context (with a % bar), output tokens, estimated cost, subagent
+  count. Sortable on every numeric column, filterable by group, time range, and free text.
+- **Detail panel** — own vs. with-subagents totals (calls and cost), the subagent tree with each agent's
   type, description and usage, and a per-request context-growth plot that makes context
   bloat visible.
 - **Live status** — `busy` / `idle` for interactive sessions, `running` for SDK ones,
@@ -110,9 +110,12 @@ These are easy to get subtly wrong, so they are pinned (see `docs/design.md` §5
   (default 5 min), so a session left open overnight doesn't read as an all-nighter.
 - **Own vs. rollup** — subagent transcripts live in separate files and never appear in
   the parent, so both totals are shown and labelled.
-- **Estimated cost** — priced at Anthropic API list rates, with cache writes at 1.25× input
-  and cache reads at 0.1×. **On a subscription this is not your bill.** It answers "what
-  would this traffic have cost on the API", which is a fair way to compare sessions.
+- **Estimated cost** — summed **per model** (a session that ran both Sonnet and Opus is
+  priced as both), with cache writes at 1.25× input and cache reads at 0.1×. Shown per
+  session as the **rollup**: the session plus every subagent it spawned. A model with no
+  known price contributes nothing rather than a guess. **On a subscription this is not your
+  bill** — it answers "what would this traffic have cost on the API", which is a fair way to
+  compare sessions. `showCost: false` hides it everywhere.
 
 ## Configuration (optional)
 
