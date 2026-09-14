@@ -142,6 +142,9 @@ All measured against this machine's `~/.claude` on 2026-09-01. Full detail in
 Machine-specific paths, but they are the cheapest correctness tests available. Re-measure
 if the sessions have since been cleaned up.
 
+The API call counts were measured before `<synthetic>` records were excluded from calls
+(design §5). If a fixture holds any, its expected count drops by that many.
+
 | Check | Fixture | Expected |
 |---|---|---|
 | Dedupe | `~/.claude/projects/-Users-yiguo-GitHub-y1guo-coding-agent-configs/62acdc2a-e638-43ae-858e-cdc2692eecfd.jsonl` | 37 assistant lines → **21** API calls |

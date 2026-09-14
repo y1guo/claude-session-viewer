@@ -80,7 +80,11 @@ export interface SessionDetailResponse {
   /** The main agent's own requests; each subagent carries its own `usage`. */
   usage: ModelUsage[];
   agents: AgentRow[];
-  series: { ts: number; context_tokens: number; output_tokens: number; model: string | null }[];
+  /** `context_limit` is the window of the model that made that request (design §5). */
+  series: { ts: number; context_tokens: number; output_tokens: number; model: string | null; context_limit: number }[];
+  /** Errors Claude Code showed in place of a response; not API calls. `agent` is null for the main agent. */
+  /** `agentId` is null for the main agent. */
+  errors: { ts: number; text: string; agentId: string | null }[];
   contextLimit: number;
 }
 

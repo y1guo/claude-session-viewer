@@ -25,6 +25,13 @@ export interface ParsedRequest {
   effort: string | null;
 }
 
+/** An error Claude Code showed in place of a response (rate limit, auth, overload…). */
+export interface ParsedApiError {
+  messageId: string;
+  ts: number;
+  text: string;
+}
+
 export interface FileDelta {
   sessionId: string | null;
   cwd: string | null;
@@ -32,6 +39,7 @@ export interface FileDelta {
   ccVersion: string | null;
   entrypoint: string | null;
   requests: ParsedRequest[];
+  apiErrors: ParsedApiError[];
   /** Real prompts: `user` records that carry a `promptSource` (typed | slash | sdk). */
   userTurns: number;
   firstTs: number | null;
@@ -71,6 +79,7 @@ interface Record_ {
   prNumber?: number;
   prRepository?: string;
   requestId?: string;
+  isApiErrorMessage?: boolean;
   effort?: string;
   /** A one-turn effort override; null when the turn ran at the session's `effort`. */
   perTurnEffort?: string | null;
@@ -82,6 +91,8 @@ interface Record_ {
     content?: unknown;
   };
 }
+
+const SYNTHETIC_MODEL = "<synthetic>";
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
@@ -113,6 +124,7 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
     ccVersion: null,
     entrypoint: null,
     requests: [],
+    apiErrors: [],
     userTurns: 0,
     firstTs: null,
     lastTs: null,
@@ -186,6 +198,13 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
         // usage object. Dedupe on message.id or every token number roughly doubles.
         if (!id || seenMessageIds.has(id)) break;
         seenMessageIds.add(id);
+        // Claude Code writes `<synthetic>` records itself, with zero usage: not calls (design
+        // §5). API errors are kept for the context plot; placeholders are dropped.
+        if (rec.message?.model === SYNTHETIC_MODEL) {
+          const text = textOf(rec.message.content);
+          if (rec.isApiErrorMessage && text) delta.apiErrors.push({ messageId: id, ts: ts ?? 0, text: text.slice(0, 300) });
+          break;
+        }
         const u = rec.message?.usage ?? {};
         const input = num(u.input_tokens);
         const cacheRead = num(u.cache_read_input_tokens);

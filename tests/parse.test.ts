@@ -45,6 +45,24 @@ describe("parseFile", () => {
     expect(delta.requests.reduce((n, r) => n + r.outputTokens, 0)).toBe(40);
   });
 
+  it("keeps <synthetic> records out of requests, and API errors for the context plot", () => {
+    const synthetic = (id: string, ts: string, text: string, isApiErrorMessage: boolean) => ({
+      ...assistantLine(id, ts, {}),
+      isApiErrorMessage,
+      message: { id, model: "<synthetic>", usage: { input_tokens: 0, output_tokens: 0 }, content: [{ type: "text", text }] },
+    });
+    const path = tmpFile("synthetic.jsonl", [
+      assistantLine("m1", "2026-09-01T10:00:00.000Z", { input: 5, cacheRead: 1000, output: 10 }),
+      synthetic("s1", "2026-09-01T10:00:01.000Z", "No response requested.", false),
+      synthetic("s2", "2026-09-01T10:00:02.000Z", "API Error: 529 Overloaded.", true),
+    ]);
+    const delta = parseFile(path, 0, null, 300);
+    expect(delta.requests.map((r) => r.messageId)).toEqual(["m1"]);
+    expect(delta.apiErrors).toEqual([{ messageId: "s2", ts: Date.parse("2026-09-01T10:00:02.000Z"), text: "API Error: 529 Overloaded." }]);
+    // Synthetic records still count as activity: the session was open when they were written.
+    expect(delta.lastTs).toBe(Date.parse("2026-09-01T10:00:02.000Z"));
+  });
+
   it("computes context tokens as input + cache_read + cache_creation", () => {
     const path = tmpFile("ctx.jsonl", [
       assistantLine("m1", "2026-09-01T10:00:00.000Z", { input: 2, cacheRead: 26371, cacheCreation: 13277, output: 379 }),

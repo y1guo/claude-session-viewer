@@ -297,12 +297,19 @@ export function createRoutes(db: DB): Hono {
     const agents = db
       .prepare("SELECT * FROM agent WHERE session_id = ? ORDER BY started_at")
       .all(id) as AgentRecord[];
-    const series = db
-      .prepare("SELECT ts, context_tokens, output_tokens, model FROM request WHERE session_id = ? AND agent_id IS NULL ORDER BY ts")
-      .all(id) as SessionDetailResponse["series"];
-    // What each transcript ran as. Every request row is kept, `<synthetic>` included, so the
-    // calls here add up to api_calls; cost keeps the `ts > 0` filter of db.recomputeSession
-    // so the per-agent figures sum to the session's.
+    const series = (
+      db
+        .prepare("SELECT ts, context_tokens, output_tokens, model FROM request WHERE session_id = ? AND agent_id IS NULL ORDER BY ts")
+        .all(id) as Omit<SessionDetailResponse["series"][number], "context_limit">[]
+    ).map((p) => ({ ...p, context_limit: contextLimitFor(p.model, cfg) }));
+    // Every agent's errors, not just the main one's: a subagent hitting the session limit
+    // stalls the session too. The context plot places them between the requests around them.
+    const errors = db
+      .prepare("SELECT ts, text, agent_id AS agentId FROM api_error WHERE session_id = ? ORDER BY ts")
+      .all(id) as SessionDetailResponse["errors"];
+    // What each transcript ran as. Every request row is kept so the calls here add up to
+    // api_calls; cost keeps the `ts > 0` filter of db.recomputeSession so the per-agent
+    // figures sum to the session's.
     const usageRows = db
       .prepare(
         `SELECT agent_id, COALESCE(model, 'unknown') AS model, effort,
@@ -344,6 +351,7 @@ export function createRoutes(db: DB): Hono {
       usage: usageBy.get(null) ?? [],
       agents: agentRows,
       series,
+      errors,
       contextLimit: session.contextLimit,
     };
     return c.json(body);

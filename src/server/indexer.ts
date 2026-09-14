@@ -22,6 +22,7 @@ import {
   forgetFile,
   getFileStates,
   getMeta,
+  insertApiErrors,
   insertRequests,
   recomputeAgent,
   recomputeBoilerplate,
@@ -223,6 +224,7 @@ function applyTargets(
       }
 
       insertRequests(db, sessionId, t.agentId, t.path, delta.requests, cfg);
+      insertApiErrors(db, sessionId, t.agentId, t.path, delta.apiErrors);
       touchedSessions.add(sessionId);
       upsertFile.run(t.path, t.size, t.mtime, delta.bytesParsed, sessionId, t.agentId, delta.lastTs);
     } catch (err) {

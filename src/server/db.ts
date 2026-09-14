@@ -2,13 +2,13 @@ import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Config } from "./config.js";
-import type { ParsedRequest } from "./parse.js";
+import type { ParsedApiError, ParsedRequest } from "./parse.js";
 import { costOf } from "./pricing.js";
 
 export type DB = Database.Database;
 
 /** Bumping this drops and rebuilds the index — a full rebuild costs ~15s, so migrations aren't worth writing. */
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 const SCHEMA = `
 CREATE TABLE file (
@@ -51,6 +51,19 @@ CREATE INDEX request_ts ON request(ts);
 CREATE INDEX request_session ON request(session_id, ts);
 CREATE INDEX request_file ON request(source_file);
 
+-- Errors Claude Code showed in place of a response (session limit, expired auth, 529…).
+-- Not requests: they have no usage and must not count as calls.
+CREATE TABLE api_error (
+  message_id  TEXT PRIMARY KEY,
+  session_id  TEXT NOT NULL,
+  agent_id    TEXT,
+  source_file TEXT NOT NULL,
+  ts          INTEGER NOT NULL,
+  text        TEXT NOT NULL
+);
+CREATE INDEX api_error_session ON api_error(session_id, ts);
+CREATE INDEX api_error_file ON api_error(source_file);
+
 CREATE TABLE session (
   session_id       TEXT PRIMARY KEY,
   file_path        TEXT,
@@ -73,9 +86,9 @@ CREATE TABLE session (
   api_calls        INTEGER NOT NULL DEFAULT 0,
   peak_context     INTEGER NOT NULL DEFAULT 0,
   -- The model of the request that hit peak_context. The context % must be measured
-  -- against THAT model's window; the session's model list is unordered, and picking its
-  -- first entry lands on markers like "<synthetic>" and silently falls back to the
-  -- default 200k limit, reporting a 213k peak as 100% of a 1M window.
+  -- against THAT model's window; the session's model list is unordered, and its first
+  -- entry may have no known window and silently fall back to the default 200k limit,
+  -- reporting a 213k peak as 100% of a 1M window.
   peak_model       TEXT,
   final_context    INTEGER NOT NULL DEFAULT 0,
   output_tokens    INTEGER NOT NULL DEFAULT 0,
@@ -126,7 +139,7 @@ export function openDb(path: string): DB {
 
   const version = (db.pragma("user_version", { simple: true }) as number) ?? 0;
   if (version !== SCHEMA_VERSION) {
-    for (const t of ["file", "request", "session", "agent", "meta", "boilerplate"]) {
+    for (const t of ["file", "request", "api_error", "session", "agent", "meta", "boilerplate"]) {
       db.exec(`DROP TABLE IF EXISTS ${t}`);
     }
     db.exec(SCHEMA);
@@ -210,15 +223,25 @@ export function repriceRequests(db: DB, cfg: Config): void {
   }
 }
 
+export function insertApiErrors(db: DB, sessionId: string, agentId: string | null, file: string, errors: ParsedApiError[]): void {
+  if (errors.length === 0) return;
+  const stmt = db.prepare(
+    "INSERT OR IGNORE INTO api_error (message_id, session_id, agent_id, source_file, ts, text) VALUES (?,?,?,?,?,?)",
+  );
+  for (const e of errors) stmt.run(e.messageId, sessionId, agentId, file, e.ts, e.text);
+}
+
 /** Drop everything derived from a file, for when it is rewritten or disappears. */
 export function forgetFile(db: DB, path: string): void {
   db.prepare("DELETE FROM request WHERE source_file = ?").run(path);
+  db.prepare("DELETE FROM api_error WHERE source_file = ?").run(path);
   db.prepare("DELETE FROM file WHERE path = ?").run(path);
 }
 
 /** Remove a session and everything derived from it, including its subagents. */
 export function deleteSession(db: DB, sessionId: string): void {
   db.prepare("DELETE FROM request WHERE session_id = ?").run(sessionId);
+  db.prepare("DELETE FROM api_error WHERE session_id = ?").run(sessionId);
   db.prepare("DELETE FROM file WHERE session_id = ?").run(sessionId);
   db.prepare("DELETE FROM agent WHERE session_id = ?").run(sessionId);
   db.prepare("DELETE FROM session WHERE session_id = ?").run(sessionId);
@@ -226,6 +249,7 @@ export function deleteSession(db: DB, sessionId: string): void {
 
 export function deleteAgent(db: DB, agentId: string): void {
   db.prepare("DELETE FROM request WHERE agent_id = ?").run(agentId);
+  db.prepare("DELETE FROM api_error WHERE agent_id = ?").run(agentId);
   db.prepare("DELETE FROM agent WHERE agent_id = ?").run(agentId);
 }
 

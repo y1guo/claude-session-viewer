@@ -260,6 +260,19 @@ CREATE INDEX request_ts ON request(ts);
 CREATE INDEX request_session ON request(session_id, ts);
 CREATE INDEX request_file ON request(source_file);
 
+-- Errors Claude Code showed in place of a response (session limit, expired auth, 529…).
+-- Not requests: they have no usage and must not count as calls.
+CREATE TABLE api_error (
+  message_id  TEXT PRIMARY KEY,
+  session_id  TEXT NOT NULL,
+  agent_id    TEXT,
+  source_file TEXT NOT NULL,
+  ts          INTEGER NOT NULL,
+  text        TEXT NOT NULL
+);
+CREATE INDEX api_error_session ON api_error(session_id, ts);
+CREATE INDEX api_error_file    ON api_error(source_file);
+
 CREATE TABLE session (
   session_id       TEXT PRIMARY KEY,
   file_path        TEXT,
@@ -429,7 +442,7 @@ Rules the implementation must hold to:
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/sessions?from&to&group&sort&dir&q&limit&offset` | table rows, server-sorted/filtered *(as built: `offset` paging; no `status` filter yet — liveness is computed after the query, so filtering on it is M2)* |
-| `GET /api/sessions/:id` | one session + its agent tree + model / effort / calls / cost per agent + per-request series |
+| `GET /api/sessions/:id` | one session + its agent tree + model / effort / calls / cost per agent + per-request series + API errors |
 | `GET /api/timeline?from&to&group` | bars for the Gantt (sessions + nested agents) |
 | `GET /api/stats?from&to&bucket=hour\|day\|week\|month&group&by=model\|group` | bucketed aggregates |
 | `GET /api/live` | current `sessions/*.json` ∩ live pids |
@@ -471,15 +484,19 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
   Rungs 1, 4, 5 and 6 work with no configuration at all. A user with no config file gets
   a sensible title for every session; a user with one gets a better title for the
   families they care about.
-- **API calls** = distinct `message.id`.
+- **API calls** = distinct `message.id`, excluding `<synthetic>` records. Claude Code writes
+  those itself: errors shown in place of a response (`isApiErrorMessage`: session limit,
+  expired auth, 529) and placeholders like "No response requested." They carry zero usage,
+  so counting them adds phantom calls and zero-context points. Errors are kept in
+  `api_error` and marked on the detail panel's context plot; placeholders are dropped.
 - **Context tokens** (per call) = `input + cache_read + cache_creation`.
   - **Peak context** = max over the session's calls. This is "how close did I get to
     the wall" — the number you actually asked for.
   - **Final context** = last call's value.
   - **Context %** = peak ÷ the window of the model that **produced that peak** (stored as
     `session.peak_model`). Using the session's first-listed model instead is wrong: the
-    model list is unordered and often opens with the `<synthetic>` marker, which has no
-    known window and silently falls back to the 200k default — that reported a 213k peak on
+    model list is unordered, and an entry with no known window silently falls back to the
+    200k default — that reported a 213k peak on
     Opus 5 as *100% of 200k* rather than 21% of 1M. Windows for the current models ship in
     `DEFAULT_CONTEXT_LIMITS`, with the same longest-prefix fallback the price table uses,
     and are overridable via `modelContextLimits`.
