@@ -86,9 +86,10 @@ Three tabs, three altitudes on the same index:
 - **Table** — status dot, title, project group, start / last activity, active time, user
   turns, API calls, peak context (with a % bar), output tokens, estimated cost, subagent
   count. Sortable on every numeric column, filterable by group, time range, and free text.
-- **Detail panel** — own vs. with-subagents totals (calls and cost), the subagent tree with each agent's
-  type, description and usage, and a per-request context-growth plot that makes context
-  bloat visible.
+- **Detail panel** — own vs. with-subagents totals (calls and cost); the main agent and
+  every subagent with its model, thinking effort, calls, context, output and estimated cost;
+  spend by model, split main vs. subagents; and a per-request context-growth plot that makes
+  context bloat visible.
 - **Live status** — `busy` / `idle` for interactive sessions, `running` for SDK ones,
   read from Claude Code's own live-session registry and validated against the OS process
   table, so a stale file or a recycled PID never shows a dead session as live.
@@ -112,9 +113,12 @@ These are easy to get subtly wrong, so they are pinned (see `docs/design.md` §5
   (default 5 min), so a session left open overnight doesn't read as an all-nighter.
 - **Own vs. rollup** — subagent transcripts live in separate files and never appear in
   the parent, so both totals are shown and labelled.
-- **Estimated cost** — summed **per model** (a session that ran both Sonnet and Opus is
-  priced as both), with cache writes at 1.25× input and cache reads at 0.1×. Shown per
-  session as the **rollup**: the session plus every subagent it spawned. A model with no
+- **Estimated cost** — priced **per request** at that request's model (a session that ran
+  Fable, Opus, Sonnet and Haiku is priced as all four), with cache writes at 1.25× input for
+  the 5-minute TTL and 2× for 1-hour, cache reads at 0.1× (0.025× on Fable 5.1), fast-mode
+  rates where the model has them, the 1.1× US-inference premium, and $0.01 per web search.
+  Shown per session as the **rollup**: the session plus every subagent it spawned; the
+  detail panel breaks it down per agent and per model. A model with no
   known price contributes nothing rather than a guess. **On a subscription this is not your
   bill** — it answers "what would this traffic have cost on the API", which is a fair way to
   compare sessions. `showCost: false` hides it everywhere.
@@ -128,8 +132,11 @@ in it is optional:
   built in, so this is only needed if you run a variant with a different window.
 - `groups` — override the automatic project grouping with regex rules.
 - `titleExtractors` — pull a title out of the first prompt with a regex.
-- `modelPricing` — override the built-in price table (USD per million tokens); an unknown
-  model simply contributes no cost rather than being guessed at.
+- `modelPricing` — override the built-in price table: `{ "input": 5, "output": 25 }` in USD
+  per million tokens, plus optional `cacheReadMultiplier` (default 0.1) and
+  `fast: { "input", "output" }` for fast-mode rates. An override merges into the built-in
+  entry, so fields you leave out keep their shipped values. An unknown model simply contributes no
+  cost rather than being guessed at.
 - `showCost` — set `false` to hide cost estimates entirely.
 - `enrichers` — **disabled by default.** Resolve an id found in the first prompt into a
   human title by running a command you nominate. See below.

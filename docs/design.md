@@ -240,11 +240,21 @@ CREATE TABLE request (
   input_tokens    INTEGER NOT NULL DEFAULT 0,
   cache_read      INTEGER NOT NULL DEFAULT 0,
   cache_creation  INTEGER NOT NULL DEFAULT 0,
+  cache_creation_5m INTEGER NOT NULL DEFAULT 0,
+  cache_creation_1h INTEGER NOT NULL DEFAULT 0,
   output_tokens   INTEGER NOT NULL DEFAULT 0,
   thinking_tokens INTEGER NOT NULL DEFAULT 0,
   context_tokens  INTEGER NOT NULL DEFAULT 0,
   stop_reason     TEXT,
-  service_tier    TEXT
+  service_tier    TEXT,
+  speed           TEXT,
+  inference_geo   TEXT,
+  web_search_requests INTEGER NOT NULL DEFAULT 0,
+  effort          TEXT,
+  -- Estimated USD for this one response; null when the model has no known price. Priced
+  -- per request because cache TTL, speed and inference geography all vary per request.
+  -- Re-priced whenever the price table changes (see indexer.pricingSignature).
+  cost_usd        REAL
 );
 CREATE INDEX request_ts ON request(ts);
 CREATE INDEX request_session ON request(session_id, ts);
@@ -281,8 +291,7 @@ CREATE TABLE session (
   rollup_peak      INTEGER NOT NULL DEFAULT 0,
   rollup_output    INTEGER NOT NULL DEFAULT 0,
   agent_count      INTEGER NOT NULL DEFAULT 0,
-  -- Estimated USD. Stored rather than computed per request so the table can sort on it;
-  -- recomputed whenever the price table changes (see indexer.pricingSignature).
+  -- Estimated USD: request.cost_usd summed, stored here so the table can sort on it.
   cost_usd         REAL,
   rollup_cost_usd  REAL
 );
@@ -420,7 +429,7 @@ Rules the implementation must hold to:
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/sessions?from&to&group&sort&dir&q&limit&offset` | table rows, server-sorted/filtered *(as built: `offset` paging; no `status` filter yet — liveness is computed after the query, so filtering on it is M2)* |
-| `GET /api/sessions/:id` | one session + its agent tree + per-request series |
+| `GET /api/sessions/:id` | one session + its agent tree + model / effort / calls / cost per agent + per-request series |
 | `GET /api/timeline?from&to&group` | bars for the Gantt (sessions + nested agents) |
 | `GET /api/stats?from&to&bucket=hour\|day\|week\|month&group&by=model\|group` | bucketed aggregates |
 | `GET /api/live` | current `sessions/*.json` ∩ live pids |
@@ -479,16 +488,30 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
 - **Rollup vs own**: every session shows `own` (main transcript) and `with subagents`
   (+ all descendants), clearly labeled.
 
-- **Estimated cost** — summed **per model** over the session's requests, with cache writes
-  at 1.25x input and cache reads at 0.1x. Stored on the session row (so the table can sort
-  on it) as two numbers: `cost_usd` for the session's own requests and `rollup_cost_usd`
-  including every subagent. A model with no known price contributes **nothing** rather than
+- **Estimated cost** — priced **per request** at that request's own model, then summed.
+  Per request, at the model's input price *p* (USD / MTok):
+  `input·p + cache_write_5m·1.25p + cache_write_1h·2p + cache_read·r·p + output·o`,
+  times 1.1 when `usage.inference_geo` is `"us"`, plus $0.01 per
+  `server_tool_use.web_search_requests`. `r` is 0.1, except 0.025 on Fable 5.1. When
+  `usage.speed` is `"fast"` and the model has fast pricing (Opus 5, Opus 4.8), *p* and
+  *o* are the fast rates, with the cache multipliers stacking on top; on other models
+  fast bills at standard rates. 1-hour writes are
+  `usage.cache_creation.ephemeral_1h_input_tokens`; 5-minute writes are the rest of
+  `cache_creation_input_tokens`, so a response without that breakdown is all 5-minute
+  writes, the API default. Claude Code writes the main agent's cache with a 1-hour TTL and
+  subagents' with 5 minutes (measured 2026-09-14). Stored on `request.cost_usd` and summed onto
+  the session row (so the table can sort on it) as two numbers: `cost_usd` for the
+  session's own requests and `rollup_cost_usd` including every subagent. A subagent's cost
+  is its own requests only, excluding the subagents it spawned. A model with no known price contributes **nothing** rather than
   a guess, so a partially-priced session reports a partial figure. Priced at Anthropic API
   **list rates**: on a subscription this is a yardstick for comparing sessions, not a bill —
   and the UI says so next to the number, not in a footnote. `showCost: false` hides it
   everywhere. Because the value is stored, a change to the price table *or to the formula*
-  must invalidate it: `indexer.pricingSignature` fingerprints the merged table, the cache
-  multipliers, and `PRICING_REVISION`, and re-prices every session when it moves.
+  must invalidate it: `indexer.pricingSignature` fingerprints the merged table, the
+  multipliers, and `PRICING_REVISION`, and re-prices every request and session when it moves.
+- **Effort** — the thinking effort a request ran at: the record's `perTurnEffort` when
+  present, else its `effort`. Null when neither is recorded (so far: every Haiku 4.5 request). An agent that switched model or effort mid-run is listed once per
+  combination, never collapsed to one value.
 
 ---
 
