@@ -43,6 +43,21 @@ export interface SessionRow {
   pid?: number;
 }
 
+/**
+ * One transcript's requests grouped by what they ran as. A main agent or subagent can
+ * switch model or effort mid-run, so each is described by a list of these, not one value.
+ */
+export interface ModelUsage {
+  model: string;
+  /** null when the model has no effort control or the transcript predates recording it. */
+  effort: string | null;
+  /** Ran in fast mode. Older transcripts record no speed at all, which is standard. */
+  fast: boolean;
+  apiCalls: number;
+  /** Estimated USD; null when the model has no known price. */
+  costUsd: number | null;
+}
+
 export interface AgentRow {
   agentId: string;
   sessionId: string;
@@ -55,6 +70,18 @@ export interface AgentRow {
   apiCalls: number;
   peakContext: number;
   outputTokens: number;
+  /** Estimated USD for this subagent's own requests, excluding its descendants. */
+  costUsd: number | null;
+  usage: ModelUsage[];
+}
+
+export interface SessionDetailResponse {
+  session: SessionRow;
+  /** The main agent's own requests; each subagent carries its own `usage`. */
+  usage: ModelUsage[];
+  agents: AgentRow[];
+  series: { ts: number; context_tokens: number; output_tokens: number; model: string | null }[];
+  contextLimit: number;
 }
 
 export interface SessionsResponse {

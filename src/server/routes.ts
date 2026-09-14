@@ -4,10 +4,13 @@ import { contextLimitFor, loadConfig } from "./config.js";
 import type { DB } from "./db.js";
 import { getBoilerplate, getMeta } from "./db.js";
 import { readLiveSessions, statusFor } from "./live.js";
+import { sumCost } from "../shared/cost.js";
 import { computeStats, type Bucket } from "./stats.js";
 import { titleFor, type TitleContext } from "./title.js";
 import type {
   AgentRow,
+  ModelUsage,
+  SessionDetailResponse,
   SessionRow,
   SessionsResponse,
   TimelineAgent,
@@ -296,28 +299,54 @@ export function createRoutes(db: DB): Hono {
       .all(id) as AgentRecord[];
     const series = db
       .prepare("SELECT ts, context_tokens, output_tokens, model FROM request WHERE session_id = ? AND agent_id IS NULL ORDER BY ts")
-      .all(id);
+      .all(id) as SessionDetailResponse["series"];
+    // What each transcript ran as. Every request row is kept, `<synthetic>` included, so the
+    // calls here add up to api_calls; cost keeps the `ts > 0` filter of db.recomputeSession
+    // so the per-agent figures sum to the session's.
+    const usageRows = db
+      .prepare(
+        `SELECT agent_id, COALESCE(model, 'unknown') AS model, effort,
+                (speed IS 'fast') AS fast, COUNT(*) AS calls,
+                SUM(CASE WHEN ts > 0 THEN cost_usd END) AS cost
+         FROM request WHERE session_id = ?
+         GROUP BY agent_id, model, effort, fast ORDER BY calls DESC`,
+      )
+      .all(id) as { agent_id: string | null; model: string; effort: string | null; fast: number; calls: number; cost: number | null }[];
+    const usageBy = new Map<string | null, ModelUsage[]>();
+    for (const u of usageRows) {
+      const list = usageBy.get(u.agent_id) ?? [];
+      list.push({ model: u.model, effort: u.effort, fast: u.fast === 1, apiCalls: u.calls, costUsd: u.cost });
+      usageBy.set(u.agent_id, list);
+    }
+
     const live = readLiveSessions();
     const session = toRow(rec, cfg, live, { boilerplate: getBoilerplate(db) });
-    const agentRows: AgentRow[] = agents.map((a) => ({
-      agentId: a.agent_id,
-      sessionId: a.session_id,
-      parentAgentId: a.parent_agent_id,
-      spawnDepth: a.spawn_depth,
-      agentType: a.agent_type,
-      description: a.description,
-      startedAt: a.started_at,
-      lastActivityAt: a.last_activity_at,
-      apiCalls: a.api_calls,
-      peakContext: a.peak_context,
-      outputTokens: a.output_tokens,
-    }));
-    return c.json({
+    const agentRows: AgentRow[] = agents.map((a) => {
+      const usage = usageBy.get(a.agent_id) ?? [];
+      return {
+        agentId: a.agent_id,
+        sessionId: a.session_id,
+        parentAgentId: a.parent_agent_id,
+        spawnDepth: a.spawn_depth,
+        agentType: a.agent_type,
+        description: a.description,
+        startedAt: a.started_at,
+        lastActivityAt: a.last_activity_at,
+        apiCalls: a.api_calls,
+        peakContext: a.peak_context,
+        outputTokens: a.output_tokens,
+        costUsd: sumCost(usage.map((u) => u.costUsd)),
+        usage,
+      };
+    });
+    const body: SessionDetailResponse = {
       session,
+      usage: usageBy.get(null) ?? [],
       agents: agentRows,
       series,
       contextLimit: session.contextLimit,
-    });
+    };
+    return c.json(body);
   });
 
   return app;
