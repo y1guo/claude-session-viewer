@@ -87,10 +87,11 @@ Three tabs, three altitudes on the same index:
   turns, API calls, peak context (with a % bar), output tokens, estimated cost, subagent
   count. Sortable on every numeric column, filterable by group, time range, and free text.
 - **Detail panel** — own vs. with-subagents totals (calls and cost); spend by model, split
-  main vs. subagents; a per-request context-growth plot that makes context bloat visible; and
-  a table of the main agent (pinned first) and every subagent with its model, thinking effort,
-  calls, context, output and estimated cost; subagents sort within their parent, newest first
-  by default.
+  main vs. subagents; a per-request context-growth plot that makes context bloat visible
+  (hover for each request's context, change, output and model), with red ticks where Claude
+  Code showed an API error such as a session limit or expired login; and a table of the main
+  agent (pinned first) and every subagent with its model, thinking effort, calls, context,
+  output and estimated cost; subagents sort within their parent, newest first by default.
 - **Live status** — `busy` / `idle` for interactive sessions, `running` for SDK ones,
   read from Claude Code's own live-session registry and validated against the OS process
   table, so a stale file or a recycled PID never shows a dead session as live.
@@ -101,6 +102,8 @@ These are easy to get subtly wrong, so they are pinned (see `docs/design.md` §5
 
 - **API calls** — distinct `message.id`. Claude Code writes one line per content block,
   each repeating the full usage object, so counting lines roughly doubles every total.
+  `<synthetic>` records (errors and placeholders Claude Code writes itself, with no usage)
+  are not calls.
 - **Context tokens** — `input + cache_read + cache_creation`, i.e. what a request
   occupied in the window. **Peak context** is the maximum across the session, and its
   percentage is measured against the window of the model that produced that peak — not

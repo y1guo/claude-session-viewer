@@ -1,18 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { sumCost } from "../shared/cost.js";
 import type { AgentRow, ModelUsage, SessionDetailResponse } from "../shared/types.js";
 import { fetchSession } from "./api.js";
+import { useTooltip } from "./charts.js";
 import { absolute, duration, tokens, usd } from "./format.js";
-
-/** `<synthetic>`: a record Claude Code writes itself, counted as a call but never a model. */
-const isPlaceholder = (model: string): boolean => model.startsWith("<");
 
 /**
  * Model and effort for one agent, one line per combination it ran as. The two columns list
  * the same combinations in the same order, so a mid-run switch stays paired line by line.
  */
-function RunsAs({ usage: all }: { usage: ModelUsage[] }): JSX.Element {
-  const usage = all.filter((u) => !isPlaceholder(u.model));
+function RunsAs({ usage }: { usage: ModelUsage[] }): JSX.Element {
   if (usage.length === 0) return <td colSpan={2} className="muted">—</td>;
   return (
     <>
@@ -97,7 +94,7 @@ function AgentTable({ data, showCost }: { data: SessionDetailResponse; showCost:
   const subagents = (parent: string | null, depth: number): AgentLine[] =>
     (byParent.get(parent) ?? [])
       .map((a): AgentLine => {
-        const type = a.agentType ?? "agent";
+        const type = agentType(a);
         return {
           key: a.agentId,
           depth,
@@ -245,17 +242,10 @@ function SpendByModel({ data, showCost }: { data: SessionDetailResponse; showCos
             <tr key={r.model}>
               <td className="mono">
                 {r.model}
-                {isPlaceholder(r.model) ? (
-                  <span className="badge" title="Written by Claude Code itself: counted in calls, but no API request and no cost">
-                    not a model
+                {showCost && totalCost(r) === null && (
+                  <span className="badge" title="No known price for this model; it contributes nothing to the totals">
+                    unpriced
                   </span>
-                ) : (
-                  showCost &&
-                  totalCost(r) === null && (
-                    <span className="badge" title="No known price for this model; it contributes nothing to the totals">
-                      unpriced
-                    </span>
-                  )
                 )}
               </td>
               {cells(r)}
@@ -350,7 +340,9 @@ export function Detail({ id, showCost, onClose }: { id: string; showCost: boolea
       <SpendByModel data={data} showCost={showCost} />
 
       <h3>Context growth</h3>
-      <ContextSpark series={data.series} limit={data.contextLimit} />
+      {/* Keyed by the loaded session (not the requested id, which changes before its data
+          arrives) so hover state never indexes into another session's series. */}
+      <ContextSpark key={data.session.sessionId} series={data.series} errors={data.errors} agents={data.agents} limit={data.contextLimit} />
 
       {/* Last: the only section that grows with the session. */}
       <h3>Agents (main + {data.agents.length} subagents)</h3>
@@ -360,23 +352,162 @@ export function Detail({ id, showCost, onClose }: { id: string; showCost: boolea
 }
 
 /** Per-call context occupancy — makes compaction points and context bloat visible. */
-function ContextSpark({ series, limit }: { series: SessionDetailResponse["series"]; limit: number }): JSX.Element {
-  if (series.length < 2) return <p className="muted pad">Not enough requests to plot.</p>;
+const agentType = (a: AgentRow): string => a.agentType ?? "agent";
+
+type ApiErrors = SessionDetailResponse["errors"];
+
+function ContextSpark({
+  series,
+  errors,
+  agents,
+  limit,
+}: {
+  series: SessionDetailResponse["series"];
+  errors: ApiErrors;
+  agents: AgentRow[];
+  limit: number;
+}): JSX.Element {
+  const [hover, setHover] = useState<number | null>(null);
+  const { show, hide, node } = useTooltip();
+  const who = useMemo(() => {
+    const names = new Map(agents.map((a) => [a.agentId, `${agentType(a)} ${a.description ?? ""}`.trim()]));
+    return (err: ApiErrors[number]): string => (err.agentId === null ? "Main agent" : names.get(err.agentId) ?? "agent");
+  }, [agents]);
+  // The x-axis is request order, so an error sits between the requests on either side of it.
+  // Errors between the same two requests (retries, a burst of limit hits) share one tick.
+  // Both arrays are sorted by time, so one merged pass places them all.
+  const errorTicks = useMemo(() => {
+    const ticks = new Map<number, ApiErrors>();
+    let after = 0;
+    for (const err of errors) {
+      while (after < series.length && series[after]!.ts <= err.ts) after++;
+      const i = after === series.length ? series.length - 1 : Math.max(0, after - 0.5);
+      ticks.set(i, [...(ticks.get(i) ?? []), err]);
+    }
+    return ticks;
+  }, [series, errors]);
+
+  const errorCount = errors.length > 0 && (
+    <span className="spark-error-count">
+      {" "}
+      · {errors.length} API error{errors.length === 1 ? "" : "s"}
+    </span>
+  );
+  if (series.length < 2) {
+    // A session that failed on its first prompts is where the errors matter most, so list them.
+    return (
+      <>
+        <p className="muted pad">Not enough requests to plot.{errorCount}</p>
+        {errors.length > 0 && (
+          <ul className="spark-error-list small">
+            {errors.map((err, i) => (
+              <li key={i}>
+                <span className="muted">{absolute(err.ts)}</span> {who(err)}: {err.text}
+              </li>
+            ))}
+          </ul>
+        )}
+      </>
+    );
+  }
   const w = 640;
   const h = 120;
-  const max = Math.max(limit * 0.25, ...series.map((p) => p.context_tokens));
-  const points = series
-    .map((p, i) => `${(i / (series.length - 1)) * w},${h - (p.context_tokens / max) * h}`)
-    .join(" ");
-  // The label lives outside the SVG: preserveAspectRatio="none" would stretch its text.
+  const peak = Math.max(...series.map((p) => p.context_tokens));
+  // A floor on the y-scale keeps a small session from looking like it filled the window.
+  const max = Math.max(limit * 0.25, peak);
+  const x = (i: number): number => (i / (series.length - 1)) * w;
+  const y = (i: number): number => h - (series[i]!.context_tokens / max) * h;
+  const points = series.map((_, i) => `${x(i)},${y(i)}`).join(" ");
+
+  const clamp = (i: number): number => Math.min(series.length - 1, Math.max(0, i));
+  const showAt = (i: number, anchor: { clientX: number; clientY: number }): void => {
+    const p = series[i]!;
+    const change = i > 0 ? p.context_tokens - series[i - 1]!.context_tokens : 0;
+    setHover(i);
+    show(anchor, `Request ${i + 1} of ${series.length} · ${absolute(p.ts)}`, [
+      // Each request against its own model's window: a mid-session model switch changes the limit.
+      { label: "Context", value: `${p.context_tokens.toLocaleString()} (${((p.context_tokens / p.context_limit) * 100).toFixed(1)}%)` },
+      { label: "Change", value: i === 0 ? "—" : `${change < 0 ? "−" : "+"}${Math.abs(change).toLocaleString()}` },
+      { label: "Output", value: p.output_tokens.toLocaleString() },
+      { label: "Model", value: p.model ?? "unknown" },
+    ]);
+  };
+  const onMove = (e: React.MouseEvent<HTMLDivElement>): void => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    showAt(clamp(Math.round(((e.clientX - rect.left) / rect.width) * (series.length - 1))), e);
+  };
+  // Keyboard: focus reads the latest request, arrows step through the rest.
+  const anchorOf = (el: HTMLElement, i: number): { clientX: number; clientY: number } => {
+    const rect = el.getBoundingClientRect();
+    return { clientX: rect.left + (x(i) / w) * rect.width, clientY: rect.top };
+  };
+  const onKey = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    const step = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const i = clamp((hover ?? series.length - 1) + step);
+    showAt(i, anchorOf(e.currentTarget, i));
+  };
+  const onLeave = (): void => {
+    setHover(null);
+    hide();
+  };
+
+  const MAX_ERRORS_SHOWN = 5;
+  const showErrors = (e: { clientX: number; clientY: number }, group: ApiErrors): void => {
+    setHover(null);
+    const rows = group.slice(0, MAX_ERRORS_SHOWN).map((err) => ({ label: absolute(err.ts), value: `${who(err)}: ${err.text}` }));
+    if (group.length > MAX_ERRORS_SHOWN) rows.push({ label: `+${group.length - MAX_ERRORS_SHOWN} more`, value: "" });
+    show(e, group.length === 1 ? "API error" : `${group.length} API errors`, rows);
+  };
+
+  // The label, hover dot and error ticks live outside the SVG: preserveAspectRatio="none" would stretch them.
   return (
     <>
       <p className="muted small">
-        {tokens(max)} peak · limit {tokens(limit)}
+        {tokens(peak)} peak · limit {tokens(limit)}
+        {errorCount}
       </p>
-      <svg className="spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label="Context tokens per request">
-        <polyline points={points} fill="none" stroke="currentColor" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-      </svg>
+      <div
+        className="spark-wrap"
+        tabIndex={0}
+        onMouseMove={onMove}
+        onMouseLeave={onLeave}
+        onFocus={(e) => showAt(series.length - 1, anchorOf(e.currentTarget, series.length - 1))}
+        onBlur={onLeave}
+        onKeyDown={onKey}
+      >
+        <svg className="spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label="Context tokens per request">
+          <polyline points={points} fill="none" stroke="currentColor" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+          {hover !== null && (
+            <line x1={x(hover)} x2={x(hover)} y1={0} y2={h} className="spark-guide" vectorEffect="non-scaling-stroke" />
+          )}
+        </svg>
+        {hover !== null && (
+          <span className="spark-dot" style={{ left: `${(x(hover) / w) * 100}%`, top: `${(y(hover) / h) * 100}%` }} />
+        )}
+        {[...errorTicks].map(([i, group]) => (
+          <span
+            key={i}
+            className="spark-error"
+            style={{ left: `${(x(i) / w) * 100}%` }}
+            tabIndex={0}
+            aria-label={group.map((err) => `API error: ${err.text}`).join("; ")}
+            // Stop the plot's own handlers from replacing this tooltip with the nearest request.
+            onMouseMove={(e) => {
+              e.stopPropagation();
+              showErrors(e, group);
+            }}
+            onFocus={(e) => {
+              e.stopPropagation();
+              const r = e.currentTarget.getBoundingClientRect();
+              showErrors({ clientX: r.left, clientY: r.top }, group);
+            }}
+            onKeyDown={(e) => e.stopPropagation()}
+          />
+        ))}
+      </div>
+      {node}
     </>
   );
 }

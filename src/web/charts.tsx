@@ -42,8 +42,9 @@ export function useTooltip(): {
   const node = tip ? (
     <div className="tooltip" style={{ left: Math.min(tip.x + 14, window.innerWidth - 200), top: tip.y + 14 }} role="status">
       <div className="tooltip-title">{tip.title}</div>
-      {tip.rows.map((r) => (
-        <div className="tooltip-row" key={r.label}>
+      {tip.rows.map((r, i) => (
+        // Labels can repeat (two errors in the same minute), so key on position.
+        <div className="tooltip-row" key={i}>
           <span className="tooltip-key">
             {r.colorVar && <span className="tooltip-line" style={{ background: `var(${r.colorVar})` }} />}
             {r.label}
