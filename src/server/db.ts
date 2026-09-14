@@ -8,7 +8,7 @@ import { costOf } from "./pricing.js";
 export type DB = Database.Database;
 
 /** Bumping this drops and rebuilds the index — a full rebuild costs ~15s, so migrations aren't worth writing. */
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 const SCHEMA = `
 CREATE TABLE file (
@@ -31,11 +31,21 @@ CREATE TABLE request (
   input_tokens    INTEGER NOT NULL DEFAULT 0,
   cache_read      INTEGER NOT NULL DEFAULT 0,
   cache_creation  INTEGER NOT NULL DEFAULT 0,
+  cache_creation_5m INTEGER NOT NULL DEFAULT 0,
+  cache_creation_1h INTEGER NOT NULL DEFAULT 0,
   output_tokens   INTEGER NOT NULL DEFAULT 0,
   thinking_tokens INTEGER NOT NULL DEFAULT 0,
   context_tokens  INTEGER NOT NULL DEFAULT 0,
   stop_reason     TEXT,
-  service_tier    TEXT
+  service_tier    TEXT,
+  speed           TEXT,
+  inference_geo   TEXT,
+  web_search_requests INTEGER NOT NULL DEFAULT 0,
+  effort          TEXT,
+  -- Estimated USD for this one response; null when the model has no known price. Priced
+  -- per request because cache TTL, speed and inference geography all vary per request.
+  -- Re-priced whenever the price table changes (see indexer.pricingSignature).
+  cost_usd        REAL
 );
 CREATE INDEX request_ts ON request(ts);
 CREATE INDEX request_session ON request(session_id, ts);
@@ -77,8 +87,7 @@ CREATE TABLE session (
   rollup_peak      INTEGER NOT NULL DEFAULT 0,
   rollup_output    INTEGER NOT NULL DEFAULT 0,
   agent_count      INTEGER NOT NULL DEFAULT 0,
-  -- Estimated USD. Stored rather than computed per request so the table can sort on it;
-  -- recomputed whenever the price table changes (see indexer.pricingSignature).
+  -- Estimated USD: request.cost_usd summed, stored here so the table can sort on it.
   cost_usd         REAL,
   rollup_cost_usd  REAL
 );
@@ -141,20 +150,63 @@ export function getFileStates(db: DB): Map<string, FileState> {
   return new Map(rows.map((r) => [r.path, r]));
 }
 
-export function insertRequests(db: DB, sessionId: string, agentId: string | null, file: string, requests: ParsedRequest[]): void {
+export function insertRequests(
+  db: DB,
+  sessionId: string,
+  agentId: string | null,
+  file: string,
+  requests: ParsedRequest[],
+  cfg: Config,
+): void {
   if (requests.length === 0) return;
   const stmt = db.prepare(`
     INSERT OR IGNORE INTO request
       (message_id, session_id, agent_id, source_file, ts, model, input_tokens, cache_read,
-       cache_creation, output_tokens, thinking_tokens, context_tokens, stop_reason, service_tier)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       cache_creation, cache_creation_5m, cache_creation_1h, output_tokens, thinking_tokens,
+       context_tokens, stop_reason, service_tier, speed, inference_geo, web_search_requests,
+       effort, cost_usd)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
   `);
   for (const r of requests) {
     stmt.run(
       r.messageId, sessionId, agentId, file, r.ts, r.model,
-      r.inputTokens, r.cacheRead, r.cacheCreation, r.outputTokens,
-      r.thinkingTokens, r.contextTokens, r.stopReason, r.serviceTier,
+      r.inputTokens, r.cacheRead, r.cacheCreation, r.cacheCreation5m, r.cacheCreation1h,
+      r.outputTokens, r.thinkingTokens, r.contextTokens, r.stopReason, r.serviceTier,
+      r.speed, r.inferenceGeo, r.webSearchRequests, r.effort, costOf(r, cfg),
     );
+  }
+}
+
+/** Re-price every stored request, for when the price table or formula changed. */
+export function repriceRequests(db: DB, cfg: Config): void {
+  const rows = db
+    .prepare(`
+      SELECT rowid, model, input_tokens, cache_read, cache_creation_5m, cache_creation_1h,
+             output_tokens, speed, inference_geo, web_search_requests
+      FROM request
+    `)
+    .all() as {
+    rowid: number; model: string | null; input_tokens: number; cache_read: number;
+    cache_creation_5m: number; cache_creation_1h: number; output_tokens: number;
+    speed: string | null; inference_geo: string | null; web_search_requests: number;
+  }[];
+  const update = db.prepare("UPDATE request SET cost_usd = ? WHERE rowid = ?");
+  for (const r of rows) {
+    const cost = costOf(
+      {
+        model: r.model,
+        inputTokens: r.input_tokens,
+        cacheCreation5m: r.cache_creation_5m,
+        cacheCreation1h: r.cache_creation_1h,
+        cacheRead: r.cache_read,
+        outputTokens: r.output_tokens,
+        speed: r.speed,
+        inferenceGeo: r.inference_geo,
+        webSearchRequests: r.web_search_requests,
+      },
+      cfg,
+    );
+    update.run(cost, r.rowid);
   }
 }
 
@@ -195,7 +247,7 @@ export function resetAccumulators(db: DB, sessionId: string): void {
  * record in the transcript (indexer), not just the assistant ones this table holds, so
  * narrowing to the request range would lose activity that produced no API call.
  */
-export function recomputeSession(db: DB, sessionId: string, cfg: Config): void {
+export function recomputeSession(db: DB, sessionId: string): void {
   const own = db.prepare(`
     SELECT COUNT(*) AS calls, COALESCE(MAX(context_tokens),0) AS peak,
            COALESCE(SUM(output_tokens),0) AS output,
@@ -232,43 +284,16 @@ export function recomputeSession(db: DB, sessionId: string, cfg: Config): void {
 
   const agents = db.prepare("SELECT COUNT(*) AS n FROM agent WHERE session_id = ?").get(sessionId) as { n: number };
 
-  // Cost must be summed PER MODEL — a session that ran Sonnet and then Opus priced wholly
-  // at either one is wrong — and reported both for the session alone and including its
-  // subagents, whose tokens live in separate transcripts entirely.
+  // Reported both for the session alone and including its subagents, whose tokens live in
+  // separate transcripts entirely. SUM over only-null costs stays null: unpriced, not free.
   //
-  // This must price identically to stats.accumulate(), which folds the same numbers live
-  // for /api/stats: if the two ever diverge, the table and the Overview disagree about the
-  // same sessions. The `ts > 0` filter is here for exactly that reason — stats.ts excludes
-  // untimestamped rows, so this must too.
-  const priceRows = db.prepare(`
-    SELECT model, agent_id IS NULL AS own,
-           COALESCE(SUM(input_tokens),0) AS input_tokens,
-           COALESCE(SUM(cache_read),0) AS cache_read,
-           COALESCE(SUM(cache_creation),0) AS cache_creation,
-           COALESCE(SUM(output_tokens),0) AS output_tokens
-    FROM request WHERE session_id = ? AND ts > 0 GROUP BY model, own
-  `).all(sessionId) as {
-    model: string | null; own: number;
-    input_tokens: number; cache_read: number; cache_creation: number; output_tokens: number;
-  }[];
-
-  let ownCost: number | null = null;
-  let rollupCost: number | null = null;
-  for (const row of priceRows) {
-    const cost = costOf(
-      row.model,
-      {
-        inputTokens: row.input_tokens,
-        cacheCreation: row.cache_creation,
-        cacheRead: row.cache_read,
-        outputTokens: row.output_tokens,
-      },
-      cfg,
-    );
-    if (cost === null) continue;
-    rollupCost = (rollupCost ?? 0) + cost;
-    if (row.own) ownCost = (ownCost ?? 0) + cost;
-  }
+  // The `ts > 0` filter must match stats.ts and the per-agent breakdown in routes.ts, which
+  // exclude untimestamped rows: if they diverge, the table, the Overview and the detail
+  // panel disagree about the same sessions.
+  const cost = db.prepare(`
+    SELECT SUM(CASE WHEN agent_id IS NULL THEN cost_usd END) AS own, SUM(cost_usd) AS rollup
+    FROM request WHERE session_id = ? AND ts > 0
+  `).get(sessionId) as { own: number | null; rollup: number | null };
 
   db.prepare(`
     UPDATE session SET
@@ -290,7 +315,7 @@ export function recomputeSession(db: DB, sessionId: string, cfg: Config): void {
     own.input_sum, own.cache_read_sum, own.cache_creation_sum,
     JSON.stringify(models.map((m) => m.model)),
     roll.calls, roll.peak, roll.output, agents.n,
-    ownCost, rollupCost,
+    cost.own, cost.rollup,
     own.first_ts, own.first_ts, own.first_ts,
     own.last_ts, own.last_ts, own.last_ts,
     sessionId,

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDb, recomputeBoilerplate, getBoilerplate, type DB } from "../src/server/db.js";
 import { indexOnce, indexSessions } from "../src/server/indexer.js";
-import { defaultConfig } from "../src/server/config.js";
+import { defaultConfig, type Config } from "../src/server/config.js";
 
 let root: string;
 let db: DB;
@@ -90,6 +90,48 @@ describe("indexOnce", () => {
     const agent = db.prepare("SELECT * FROM agent WHERE agent_id = ?").get("aaa") as Record<string, unknown>;
     expect(agent["agent_type"]).toBe("Explore");
     expect(agent["api_calls"]).toBe(1);
+  });
+
+  it("prices each request at its own model, splitting own and rollup cost", () => {
+    const sessionId = "sess-cost";
+    const priced = (id: string, ts: string, model: string, usage: Record<string, unknown>) => {
+      const rec = assistant(sessionId, id, ts, 0);
+      rec.message.model = model;
+      rec.message.usage = { input_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, output_tokens: 0, ...usage } as never;
+      return rec;
+    };
+    writeFileSync(
+      join(projectDir(), `${sessionId}.jsonl`),
+      line(priced("m1", "2026-09-01T10:00:01.000Z", "claude-opus-5", { input_tokens: 1_000_000 })) + // $5
+        line(priced("m2", "2026-09-01T10:00:02.000Z", "claude-haiku-4-5", { output_tokens: 1_000_000 })), // $5
+    );
+    const agentDir = join(projectDir(), sessionId, "subagents");
+    mkdirSync(agentDir, { recursive: true });
+    writeFileSync(
+      join(agentDir, "agent-fab.jsonl"),
+      line(
+        priced("a1", "2026-09-01T10:00:03.000Z", "claude-fable-5-1", {
+          cache_read_input_tokens: 1_000_000, // $0.25 at Fable 5.1's 0.025x
+          cache_creation_input_tokens: 1_000_000,
+          cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 1_000_000 }, // $20 at 2x
+        }),
+      ),
+    );
+
+    indexOnce(db, defaultConfig);
+    const cost = () =>
+      db.prepare("SELECT cost_usd, rollup_cost_usd FROM session WHERE session_id = ?").get(sessionId) as {
+        cost_usd: number;
+        rollup_cost_usd: number;
+      };
+    expect(cost().cost_usd).toBeCloseTo(10, 5);
+    expect(cost().rollup_cost_usd).toBeCloseTo(30.25, 5);
+
+    // A changed price table re-prices what is already stored.
+    const cfg: Config = { ...defaultConfig, modelPricing: { "claude-haiku-4-5": { input: 1, output: 10 } } };
+    indexOnce(db, cfg);
+    expect(cost().cost_usd).toBeCloseTo(15, 5);
+    expect(cost().rollup_cost_usd).toBeCloseTo(35.25, 5);
   });
 
   it("picks up appended records without re-counting old ones", () => {

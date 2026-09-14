@@ -5,7 +5,15 @@ import { loadConfig } from "./config.js";
 import { groupFor } from "./group.js";
 import { parseFile } from "./parse.js";
 import { projectsDir } from "./paths.js";
-import { CACHE_READ_MULTIPLIER, CACHE_WRITE_MULTIPLIER, DEFAULT_PRICING, PRICING_REVISION } from "./pricing.js";
+import {
+  CACHE_READ_MULTIPLIER,
+  CACHE_WRITE_1H_MULTIPLIER,
+  CACHE_WRITE_5M_MULTIPLIER,
+  pricingTable,
+  PRICING_REVISION,
+  US_INFERENCE_MULTIPLIER,
+  WEB_SEARCH_USD,
+} from "./pricing.js";
 import {
   type DB,
   type FileState,
@@ -18,6 +26,7 @@ import {
   recomputeAgent,
   recomputeBoilerplate,
   recomputeSession,
+  repriceRequests,
   resetAccumulators,
   setMeta,
 } from "./db.js";
@@ -213,7 +222,7 @@ function applyTargets(
         );
       }
 
-      insertRequests(db, sessionId, t.agentId, t.path, delta.requests);
+      insertRequests(db, sessionId, t.agentId, t.path, delta.requests, cfg);
       touchedSessions.add(sessionId);
       upsertFile.run(t.path, t.size, t.mtime, delta.bytesParsed, sessionId, t.agentId, delta.lastTs);
     } catch (err) {
@@ -242,7 +251,7 @@ function applyTargets(
 
   for (const agentId of touchedAgents) recomputeAgent(db, agentId);
   for (const sessionId of touchedSessions) {
-    if (sessionExists.get(sessionId)) recomputeSession(db, sessionId, cfg);
+    if (sessionExists.get(sessionId)) recomputeSession(db, sessionId);
   }
   applyGroups(db, cfg, touchedSessions);
 
@@ -250,29 +259,33 @@ function applyTargets(
 }
 
 /**
- * A fingerprint of the effective price table. Cost is stored on the session row so the
- * table can sort on it, which means an edit to `modelPricing` has to invalidate it —
- * otherwise the numbers silently reflect yesterday's prices.
+ * A fingerprint of the effective price table. Cost is stored per request (and summed onto
+ * the session row so the table can sort on it), which means an edit to `modelPricing` has
+ * to invalidate it — otherwise the numbers silently reflect yesterday's prices.
  */
 function pricingSignature(cfg: Config): string {
-  const table = { ...DEFAULT_PRICING, ...(cfg.modelPricing ?? {}) };
+  const table = pricingTable(cfg);
   // Sorted so merely reordering keys in the config file is not a "change".
   const sorted = Object.fromEntries(Object.entries(table).sort(([a], [b]) => a.localeCompare(b)));
   return JSON.stringify({
     rev: PRICING_REVISION,
-    cacheWrite: CACHE_WRITE_MULTIPLIER,
+    cacheWrite5m: CACHE_WRITE_5M_MULTIPLIER,
+    cacheWrite1h: CACHE_WRITE_1H_MULTIPLIER,
     cacheRead: CACHE_READ_MULTIPLIER,
+    usInference: US_INFERENCE_MULTIPLIER,
+    webSearch: WEB_SEARCH_USD,
     table: sorted,
   });
 }
 
-/** Re-price every session, for when the price table changed under us. */
+/** Re-price every request and session, for when the price table changed under us. */
 function repriceAll(db: DB, cfg: Config): number {
   const ids = (db.prepare("SELECT session_id FROM session").all() as { session_id: string }[]).map(
     (r) => r.session_id,
   );
   const run = db.transaction(() => {
-    for (const id of ids) recomputeSession(db, id, cfg);
+    repriceRequests(db, cfg);
+    for (const id of ids) recomputeSession(db, id);
   });
   run();
   return ids.length;

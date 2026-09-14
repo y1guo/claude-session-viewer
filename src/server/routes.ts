@@ -149,15 +149,12 @@ export function createRoutes(db: DB): Hono {
   app.get("/api/live", (c) => c.json([...readLiveSessions().values()]));
 
   app.get("/api/stats", (c) => {
-    const cfg = loadConfig();
     const p = new URL(c.req.url).searchParams;
     const bucketParam = p.get("bucket");
     const bucket: Bucket =
       bucketParam === "hour" || bucketParam === "week" || bucketParam === "month" ? bucketParam : "day";
     const num = (v: string | null): number | null => (v === null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
-    return c.json(
-      computeStats(db, { from: num(p.get("from")), to: num(p.get("to")), group: p.get("group"), bucket }, cfg),
-    );
+    return c.json(computeStats(db, { from: num(p.get("from")), to: num(p.get("to")), group: p.get("group"), bucket }));
   });
 
   app.get("/api/timeline", (c) => {

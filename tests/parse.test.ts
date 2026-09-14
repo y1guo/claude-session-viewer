@@ -53,6 +53,24 @@ describe("parseFile", () => {
     expect(delta.requests[0]!.contextTokens).toBe(2 + 26371 + 13277);
   });
 
+  it("keeps the billing details that change a request's price", () => {
+    const priced = assistantLine("m1", "2026-09-01T10:00:00.000Z", { cacheCreation: 1000 });
+    Object.assign(priced.message.usage, {
+      cache_creation: { ephemeral_5m_input_tokens: 400, ephemeral_1h_input_tokens: 600 },
+      server_tool_use: { web_search_requests: 3 },
+      speed: "fast",
+      inference_geo: "us",
+    });
+    const path = tmpFile("billing.jsonl", [
+      { ...priced, effort: "medium", perTurnEffort: "high" },
+      { ...assistantLine("m2", "2026-09-01T10:00:01.000Z", { cacheCreation: 500 }), effort: "low" },
+    ]);
+    const [first, second] = parseFile(path, 0, null, 300).requests;
+    expect(first).toMatchObject({ cacheCreation5m: 400, cacheCreation1h: 600, webSearchRequests: 3, speed: "fast", inferenceGeo: "us", effort: "high" });
+    // No TTL breakdown: every write is the API's default 5-minute TTL.
+    expect(second).toMatchObject({ cacheCreation5m: 500, cacheCreation1h: 0, webSearchRequests: 0, speed: null, inferenceGeo: null, effort: "low" });
+  });
+
   it("counts sdk prompts as user turns and ignores tool-result records", () => {
     const path = tmpFile("turns.jsonl", [
       { type: "user", timestamp: "2026-09-01T10:00:00.000Z", promptSource: "sdk", message: { content: "do the thing" } },

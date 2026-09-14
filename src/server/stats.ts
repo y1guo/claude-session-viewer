@@ -1,6 +1,5 @@
-import type { Config } from "./config.js";
+import { sumCost } from "../shared/cost.js";
 import type { DB } from "./db.js";
-import { costOf } from "./pricing.js";
 import type { Bucket, StatsQuery, StatsResponse, TokenTotals } from "../shared/stats.js";
 
 export type { Bucket, StatsQuery, StatsResponse, TokenTotals };
@@ -16,12 +15,12 @@ const BUCKET_FORMAT: Record<Bucket, string> = {
 interface RawRow {
   key: string;
   first_ts: number;
-  model: string | null;
   calls: number;
   input_tokens: number;
   cache_read: number;
   cache_creation: number;
   output_tokens: number;
+  cost_usd: number | null;
 }
 
 const EMPTY = (): TokenTotals => ({
@@ -33,30 +32,17 @@ const EMPTY = (): TokenTotals => ({
   costUsd: null,
 });
 
-/**
- * Fold one model's row into a running total, keeping cost null until something prices.
- * Must price identically to the stored per-session cost in db.recomputeSession.
- */
-function accumulate(into: TokenTotals, row: RawRow, cfg: Config): void {
+/** Fold one row into a running total, keeping cost null until something prices. */
+function accumulate(into: TokenTotals, row: RawRow): void {
   into.apiCalls += row.calls;
   into.inputTokens += row.input_tokens;
   into.cacheRead += row.cache_read;
   into.cacheCreation += row.cache_creation;
   into.outputTokens += row.output_tokens;
-  const cost = costOf(
-    row.model,
-    {
-      inputTokens: row.input_tokens,
-      cacheCreation: row.cache_creation,
-      cacheRead: row.cache_read,
-      outputTokens: row.output_tokens,
-    },
-    cfg,
-  );
-  if (cost !== null) into.costUsd = (into.costUsd ?? 0) + cost;
+  into.costUsd = sumCost([into.costUsd, row.cost_usd]);
 }
 
-export function computeStats(db: DB, q: StatsQuery, cfg: Config): StatsResponse {
+export function computeStats(db: DB, q: StatsQuery): StatsResponse {
   const where: string[] = [];
   const args: unknown[] = [];
   if (q.from !== null) {
@@ -80,23 +66,24 @@ export function computeStats(db: DB, q: StatsQuery, cfg: Config): StatsResponse 
     COALESCE(SUM(r.input_tokens),0)   AS input_tokens,
     COALESCE(SUM(r.cache_read),0)     AS cache_read,
     COALESCE(SUM(r.cache_creation),0) AS cache_creation,
-    COALESCE(SUM(r.output_tokens),0)  AS output_tokens
+    COALESCE(SUM(r.output_tokens),0)  AS output_tokens,
+    SUM(r.cost_usd)                   AS cost_usd
   `;
 
-  // Every slice is grouped by model as well, because cost is per model.
+  // Cost is already priced per request (db.request.cost_usd), so slices just sum it.
   const bucketRows = db
     .prepare(
       `SELECT strftime('${BUCKET_FORMAT[q.bucket]}', r.ts/1000, 'unixepoch', 'localtime') AS key,
-              MIN(r.ts) AS first_ts, r.model AS model, ${agg}
+              MIN(r.ts) AS first_ts, ${agg}
        FROM request r JOIN session s ON s.session_id = r.session_id
        ${clause}
-       GROUP BY key, r.model ORDER BY first_ts`,
+       GROUP BY key ORDER BY first_ts`,
     )
     .all(...args) as RawRow[];
 
   const modelRows = db
     .prepare(
-      `SELECT COALESCE(r.model,'unknown') AS key, MIN(r.ts) AS first_ts, r.model AS model, ${agg}
+      `SELECT COALESCE(r.model,'unknown') AS key, MIN(r.ts) AS first_ts, ${agg}
        FROM request r JOIN session s ON s.session_id = r.session_id
        ${clause} GROUP BY r.model`,
     )
@@ -104,9 +91,9 @@ export function computeStats(db: DB, q: StatsQuery, cfg: Config): StatsResponse 
 
   const groupRows = db
     .prepare(
-      `SELECT COALESCE(s.project_group,'unknown') AS key, MIN(r.ts) AS first_ts, r.model AS model, ${agg}
+      `SELECT COALESCE(s.project_group,'unknown') AS key, MIN(r.ts) AS first_ts, ${agg}
        FROM request r JOIN session s ON s.session_id = r.session_id
-       ${clause} GROUP BY key, r.model`,
+       ${clause} GROUP BY key`,
     )
     .all(...args) as RawRow[];
 
@@ -114,25 +101,24 @@ export function computeStats(db: DB, q: StatsQuery, cfg: Config): StatsResponse 
   const totals = EMPTY();
   const buckets = new Map<string, TokenTotals & { start: number; label: string; sessions: number }>();
   for (const row of bucketRows) {
-    accumulate(totals, row, cfg);
+    accumulate(totals, row);
     const existing = buckets.get(row.key) ?? { ...EMPTY(), start: row.first_ts, label: row.key, sessions: 0 };
-    accumulate(existing, row, cfg);
+    accumulate(existing, row);
     existing.start = Math.min(existing.start, row.first_ts);
     buckets.set(row.key, existing);
   }
 
   const byModel = new Map<string, TokenTotals & { model: string }>();
   for (const row of modelRows) {
-    const key = row.model ?? "unknown";
-    const existing = byModel.get(key) ?? { ...EMPTY(), model: key };
-    accumulate(existing, row, cfg);
-    byModel.set(key, existing);
+    const existing = byModel.get(row.key) ?? { ...EMPTY(), model: row.key };
+    accumulate(existing, row);
+    byModel.set(row.key, existing);
   }
 
   const byGroup = new Map<string, TokenTotals & { group: string; sessions: number }>();
   for (const row of groupRows) {
     const existing = byGroup.get(row.key) ?? { ...EMPTY(), group: row.key, sessions: 0 };
-    accumulate(existing, row, cfg);
+    accumulate(existing, row);
     byGroup.set(row.key, existing);
   }
 

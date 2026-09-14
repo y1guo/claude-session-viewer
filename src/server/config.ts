@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { configPath } from "./paths.js";
+import type { ModelPrice } from "./pricing.js";
 
 export interface GroupRule {
   /** Label template; `{name}` placeholders are filled from named regex captures. */
@@ -41,7 +42,7 @@ export interface Config {
   titleExtractors: TitleExtractor[];
   enrichers: EnricherConfig[];
   /** Override or extend the built-in price table (USD per million tokens). */
-  modelPricing?: Record<string, { input: number; output: number }>;
+  modelPricing?: Record<string, ModelPrice>;
   /** Hide cost entirely — useful on a subscription, where list prices mean little. */
   showCost?: boolean;
 }

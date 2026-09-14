@@ -18,25 +18,34 @@ export interface ModelPrice {
   input: number;
   /** USD per million output tokens. */
   output: number;
+  /** Cache-read price as a fraction of `input`, when it differs from CACHE_READ_MULTIPLIER. */
+  cacheReadMultiplier?: number;
+  /** Input/output prices under fast mode (`usage.speed: "fast"`), for models that offer it. */
+  fast?: { input: number; output: number };
 }
 
 /**
  * Bump whenever `costOf`'s FORMULA changes (not the price table — that is fingerprinted
- * from its own values). Session costs are stored in SQLite, so without this a change to
- * the multipliers below would leave every stored number silently computed under rules
- * that no longer exist. See indexer.pricingSignature.
+ * from its own values). Costs are stored in SQLite, so without this a change to the
+ * multipliers below would leave every stored number silently computed under rules that
+ * no longer exist. See indexer.pricingSignature.
  */
-export const PRICING_REVISION = 1;
+export const PRICING_REVISION = 2;
 
-/** Cache writes cost more than fresh input, cache reads far less. Covered by PRICING_REVISION. */
-export const CACHE_WRITE_MULTIPLIER = 1.25;
+/** Multipliers on the input price. Covered by PRICING_REVISION. */
+export const CACHE_WRITE_5M_MULTIPLIER = 1.25;
+export const CACHE_WRITE_1H_MULTIPLIER = 2;
 export const CACHE_READ_MULTIPLIER = 0.1;
+/** US-only inference (`inference_geo: "us"`) applies to every token category. */
+export const US_INFERENCE_MULTIPLIER = 1.1;
+/** USD per server-side web search, on top of tokens. */
+export const WEB_SEARCH_USD = 0.01;
 
 export const DEFAULT_PRICING: Record<string, ModelPrice> = {
-  "claude-fable-5-1": { input: 10, output: 50 },
+  "claude-fable-5-1": { input: 10, output: 50, cacheReadMultiplier: 0.025 },
   "claude-fable-5": { input: 10, output: 50 },
-  "claude-opus-5": { input: 5, output: 25 },
-  "claude-opus-4-8": { input: 5, output: 25 },
+  "claude-opus-5": { input: 5, output: 25, fast: { input: 10, output: 50 } },
+  "claude-opus-4-8": { input: 5, output: 25, fast: { input: 10, output: 50 } },
   "claude-opus-4-7": { input: 5, output: 25 },
   "claude-opus-4-6": { input: 5, output: 25 },
   "claude-sonnet-5": { input: 2, output: 10 },
@@ -44,16 +53,33 @@ export const DEFAULT_PRICING: Record<string, ModelPrice> = {
   "claude-haiku-4-5": { input: 1, output: 5 },
 };
 
-export interface TokenCounts {
+/** The billable parts of one API response's `usage`. */
+export interface BilledUsage {
+  model: string | null;
   inputTokens: number;
-  cacheCreation: number;
+  cacheCreation5m: number;
+  cacheCreation1h: number;
   cacheRead: number;
   outputTokens: number;
+  speed: string | null;
+  inferenceGeo: string | null;
+  webSearchRequests: number;
+}
+
+/**
+ * The built-in table with config overrides applied. Each override merges into the shipped
+ * entry, so setting only `input`/`output` keeps a model's `cacheReadMultiplier` and
+ * `fast` rates instead of silently reverting them to the defaults.
+ */
+export function pricingTable(cfg: Config): Record<string, ModelPrice> {
+  const table = { ...DEFAULT_PRICING };
+  for (const [model, price] of Object.entries(cfg.modelPricing ?? {})) table[model] = { ...DEFAULT_PRICING[model], ...price };
+  return table;
 }
 
 export function priceFor(model: string | null, cfg: Config): ModelPrice | null {
   if (!model) return null;
-  const table = { ...DEFAULT_PRICING, ...(cfg.modelPricing ?? {}) };
+  const table = pricingTable(cfg);
   if (table[model]) return table[model]!;
   // Version suffixes come and go; fall back to the longest configured prefix match.
   const prefix = Object.keys(table)
@@ -62,16 +88,19 @@ export function priceFor(model: string | null, cfg: Config): ModelPrice | null {
   return prefix ? table[prefix]! : null;
 }
 
-/** USD for one request's tokens, or null when the model has no known price. */
-export function costOf(model: string | null, tokens: TokenCounts, cfg: Config): number | null {
-  const price = priceFor(model, cfg);
+/** USD for one request, or null when the model has no known price. */
+export function costOf(usage: BilledUsage, cfg: Config): number | null {
+  const price = priceFor(usage.model, cfg);
   if (!price) return null;
-  const perToken = price.input / 1_000_000;
-  const outPerToken = price.output / 1_000_000;
-  return (
-    tokens.inputTokens * perToken +
-    tokens.cacheCreation * perToken * CACHE_WRITE_MULTIPLIER +
-    tokens.cacheRead * perToken * CACHE_READ_MULTIPLIER +
-    tokens.outputTokens * outPerToken
-  );
+  // A fast request on a model without fast pricing ran (and bills) at standard speed.
+  const rates = usage.speed === "fast" && price.fast ? price.fast : price;
+  const inPerToken = rates.input / 1_000_000;
+  const tokens =
+    usage.inputTokens * inPerToken +
+    usage.cacheCreation5m * inPerToken * CACHE_WRITE_5M_MULTIPLIER +
+    usage.cacheCreation1h * inPerToken * CACHE_WRITE_1H_MULTIPLIER +
+    usage.cacheRead * inPerToken * (price.cacheReadMultiplier ?? CACHE_READ_MULTIPLIER) +
+    usage.outputTokens * (rates.output / 1_000_000);
+  const geo = usage.inferenceGeo === "us" ? US_INFERENCE_MULTIPLIER : 1;
+  return tokens * geo + usage.webSearchRequests * WEB_SEARCH_USD;
 }

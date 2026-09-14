@@ -7,12 +7,22 @@ export interface ParsedRequest {
   inputTokens: number;
   cacheRead: number;
   cacheCreation: number;
+  /** `cacheCreation` split by TTL: 1-hour writes cost 2x input, 5-minute writes 1.25x. */
+  cacheCreation5m: number;
+  cacheCreation1h: number;
   outputTokens: number;
   thinkingTokens: number;
   /** input + cache_read + cache_creation — what the request occupied in the window. */
   contextTokens: number;
   stopReason: string | null;
   serviceTier: string | null;
+  /** "fast" is billed at a premium on the models that support it. */
+  speed: string | null;
+  /** "us" (US-only inference) is billed at 1.1x. */
+  inferenceGeo: string | null;
+  webSearchRequests: number;
+  /** Reasoning effort the request ran at; null when the model has no effort control. */
+  effort: string | null;
 }
 
 export interface FileDelta {
@@ -41,7 +51,11 @@ interface UsageBlock {
   cache_creation_input_tokens?: number;
   output_tokens?: number;
   output_tokens_details?: { thinking_tokens?: number };
+  cache_creation?: { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number };
+  server_tool_use?: { web_search_requests?: number };
   service_tier?: string;
+  speed?: string;
+  inference_geo?: string;
 }
 
 interface Record_ {
@@ -57,6 +71,9 @@ interface Record_ {
   prNumber?: number;
   prRepository?: string;
   requestId?: string;
+  effort?: string;
+  /** A one-turn effort override; null when the turn ran at the session's `effort`. */
+  perTurnEffort?: string | null;
   message?: {
     id?: string;
     model?: string;
@@ -173,6 +190,8 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
         const input = num(u.input_tokens);
         const cacheRead = num(u.cache_read_input_tokens);
         const cacheCreation = num(u.cache_creation_input_tokens);
+        // Without a TTL breakdown every write is the API's default 5-minute TTL.
+        const cacheCreation1h = u.cache_creation ? num(u.cache_creation.ephemeral_1h_input_tokens) : 0;
         delta.requests.push({
           messageId: id,
           ts: ts ?? 0,
@@ -180,11 +199,17 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
           inputTokens: input,
           cacheRead,
           cacheCreation,
+          cacheCreation5m: Math.max(0, cacheCreation - cacheCreation1h),
+          cacheCreation1h,
           outputTokens: num(u.output_tokens),
           thinkingTokens: num(u.output_tokens_details?.thinking_tokens),
           contextTokens: input + cacheRead + cacheCreation,
           stopReason: rec.message?.stop_reason ?? null,
           serviceTier: u.service_tier ?? null,
+          speed: u.speed ?? null,
+          inferenceGeo: u.inference_geo ?? null,
+          webSearchRequests: num(u.server_tool_use?.web_search_requests),
+          effort: rec.perTurnEffort ?? rec.effort ?? null,
         });
         break;
       }
