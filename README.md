@@ -86,10 +86,11 @@ Three tabs, three altitudes on the same index:
 - **Table** — status dot, title, project group, start / last activity, active time, user
   turns, API calls, peak context (with a % bar), output tokens, estimated cost, subagent
   count. Sortable on every numeric column, filterable by group, time range, and free text.
-- **Detail panel** — own vs. with-subagents totals (calls and cost); the main agent and
-  every subagent with its model, thinking effort, calls, context, output and estimated cost;
-  spend by model, split main vs. subagents; and a per-request context-growth plot that makes
-  context bloat visible.
+- **Detail panel** — own vs. with-subagents totals (calls and cost); spend by model, split
+  main vs. subagents; a per-request context-growth plot that makes context bloat visible; and
+  a table of the main agent (pinned first) and every subagent with its model, thinking effort,
+  calls, context, output and estimated cost; subagents sort within their parent, newest first
+  by default.
 - **Live status** — `busy` / `idle` for interactive sessions, `running` for SDK ones,
   read from Claude Code's own live-session registry and validated against the OS process
   table, so a stale file or a recycled PID never shows a dead session as live.

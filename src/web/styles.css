@@ -122,8 +122,8 @@ table.sessions { width: 100%; border-collapse: collapse; min-width: 1100px; }
   z-index: 1;
   white-space: nowrap;
 }
-.sessions th.sortable { cursor: pointer; user-select: none; }
-.sessions th.sortable:hover { color: var(--ink); }
+th.sortable { cursor: pointer; user-select: none; }
+th.sortable:hover { color: var(--ink); }
 .caret { color: var(--accent); }
 
 .sessions td {

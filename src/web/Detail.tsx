@@ -43,6 +43,7 @@ interface AgentLine {
   key: string;
   depth: number;
   label: JSX.Element;
+  type: string;
   usage: ModelUsage[];
   apiCalls: number;
   peakContext: number;
@@ -51,7 +52,39 @@ interface AgentLine {
   startedAt: number | null;
 }
 
+type AgentSort = "agent" | "calls" | "peak" | "output" | "cost" | "started";
+
+const AGENT_SORT_VALUE: Record<AgentSort, (l: AgentLine) => number | string | null> = {
+  agent: (l) => l.type,
+  calls: (l) => l.apiCalls,
+  peak: (l) => l.peakContext,
+  output: (l) => l.outputTokens,
+  cost: (l) => l.costUsd,
+  started: (l) => l.startedAt,
+};
+
+/** Compare two lines on `key`; missing values sort last in either direction. */
+function compareLines(a: AgentLine, b: AgentLine, key: AgentSort, dir: "asc" | "desc"): number {
+  const va = AGENT_SORT_VALUE[key](a);
+  const vb = AGENT_SORT_VALUE[key](b);
+  if (va === null || vb === null) return va === vb ? 0 : va === null ? 1 : -1;
+  const order = typeof va === "string" || typeof vb === "string" ? String(va).localeCompare(String(vb)) : va - vb;
+  return dir === "asc" ? order : -order;
+}
+
 function AgentTable({ data, showCost }: { data: SessionDetailResponse; showCost: boolean }): JSX.Element {
+  const [sort, setSort] = useState<AgentSort>("started");
+  const [dir, setDir] = useState<"asc" | "desc">("desc");
+  // Hiding cost hides its column, so don't keep sorting by it.
+  const sortKey = sort === "cost" && !showCost ? "started" : sort;
+  const toggleSort = (key: AgentSort): void => {
+    if (sortKey === key) setDir(dir === "desc" ? "asc" : "desc");
+    else {
+      setSort(key);
+      setDir("desc");
+    }
+  };
+
   const s = data.session;
   const byParent = new Map<string | null, AgentRow[]>();
   for (const a of data.agents) {
@@ -60,31 +93,45 @@ function AgentTable({ data, showCost }: { data: SessionDetailResponse; showCost:
     list.push(a);
     byParent.set(key, list);
   }
+  // Sorting reorders siblings, so every subagent stays directly under the agent that spawned it.
   const subagents = (parent: string | null, depth: number): AgentLine[] =>
-    (byParent.get(parent) ?? []).flatMap((a) => [
-      {
-        key: a.agentId,
-        depth,
-        label: (
-          <>
-            <span className="agent-type">{a.agentType ?? "agent"}</span> <span className="muted">{a.description ?? ""}</span>
-          </>
-        ),
-        usage: a.usage,
-        apiCalls: a.apiCalls,
-        peakContext: a.peakContext,
-        outputTokens: a.outputTokens,
-        costUsd: a.costUsd,
-        startedAt: a.startedAt,
-      },
-      ...subagents(a.agentId, depth + 1),
-    ]);
+    (byParent.get(parent) ?? [])
+      .map((a): AgentLine => {
+        const type = a.agentType ?? "agent";
+        return {
+          key: a.agentId,
+          depth,
+          label: (
+            <>
+              <span className="agent-type">{type}</span> <span className="muted">{a.description ?? ""}</span>
+            </>
+          ),
+          type,
+          usage: a.usage,
+          apiCalls: a.apiCalls,
+          peakContext: a.peakContext,
+          outputTokens: a.outputTokens,
+          costUsd: a.costUsd,
+          startedAt: a.startedAt,
+        };
+      })
+      .sort((a, b) => compareLines(a, b, sortKey, dir))
+      .flatMap((line) => [line, ...subagents(line.key, depth + 1)]);
 
+  const header = (key: AgentSort, label: string, numeric = true): JSX.Element => (
+    <th className={`sortable${numeric ? " num" : ""}`} onClick={() => toggleSort(key)}>
+      {label}
+      {sortKey === key && <span className="caret">{dir === "desc" ? " ▾" : " ▴"}</span>}
+    </th>
+  );
+
+  // The main agent stays pinned on top: it is the root every subagent row hangs under.
   const lines: AgentLine[] = [
     {
       key: "main",
       depth: 0,
       label: <strong>Main agent</strong>,
+      type: "main",
       usage: data.usage,
       apiCalls: s.apiCalls,
       peakContext: s.peakContext,
@@ -100,14 +147,14 @@ function AgentTable({ data, showCost }: { data: SessionDetailResponse; showCost:
       <table className="subtable">
         <thead>
           <tr>
-            <th>Agent</th>
+            {header("agent", "Agent", false)}
             <th>Model</th>
             <th>Effort</th>
-            <th className="num">Calls</th>
-            <th className="num">Peak ctx</th>
-            <th className="num">Output</th>
-            {showCost && <th className="num">Est. cost</th>}
-            <th className="num">Started</th>
+            {header("calls", "Calls")}
+            {header("peak", "Peak ctx")}
+            {header("output", "Output")}
+            {showCost && header("cost", "Est. cost")}
+            {header("started", "Started")}
           </tr>
         </thead>
         <tbody>
@@ -299,14 +346,15 @@ export function Detail({ id, showCost, onClose }: { id: string; showCost: boolea
         {s.entrypoint ?? "?"} · CC {s.ccVersion ?? "?"} · {absolute(s.startedAt)} → {absolute(s.lastActivityAt)}
       </p>
 
-      <h3>Agents (main + {data.agents.length} subagents)</h3>
-      <AgentTable data={data} showCost={showCost} />
-
       <h3>Spend by model</h3>
       <SpendByModel data={data} showCost={showCost} />
 
       <h3>Context growth</h3>
       <ContextSpark series={data.series} limit={data.contextLimit} />
+
+      {/* Last: the only section that grows with the session. */}
+      <h3>Agents (main + {data.agents.length} subagents)</h3>
+      <AgentTable data={data} showCost={showCost} />
     </div>
   );
 }
