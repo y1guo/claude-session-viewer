@@ -1,4 +1,4 @@
-import type { AgentRow, IndexStatus, SessionRow, SessionsResponse } from "../shared/types.js";
+import type { IndexStatus, SessionDetailResponse, SessionsResponse } from "../shared/types.js";
 
 export interface SessionQuery {
   from?: number | null;
@@ -25,17 +25,10 @@ export async function fetchSessions(query: SessionQuery): Promise<SessionsRespon
   return (await res.json()) as SessionsResponse;
 }
 
-export interface SessionDetail {
-  session: SessionRow;
-  agents: AgentRow[];
-  series: { ts: number; context_tokens: number; output_tokens: number; model: string | null }[];
-  contextLimit: number;
-}
-
-export async function fetchSession(id: string): Promise<SessionDetail> {
+export async function fetchSession(id: string): Promise<SessionDetailResponse> {
   const res = await fetch(`/api/sessions/${id}`);
   if (!res.ok) throw new Error(`session: ${res.status}`);
-  return (await res.json()) as SessionDetail;
+  return (await res.json()) as SessionDetailResponse;
 }
 
 export async function fetchStatus(): Promise<IndexStatus> {
