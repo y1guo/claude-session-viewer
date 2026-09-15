@@ -762,20 +762,28 @@ Six consequences, each of which forces part of the design:
    89% of tool calls are Bash — files get touched by `cat` and `sed`, not by `Read`. The
    honest record of what a session *did* is the Bash command string, not a path list.
 
-### 10.2 The two jobs, which want opposite things
+### 10.2 The two jobs — confirmed with Yi, 2026-09-15
 
-**Recall** — "where's the session where I fixed the WAL checkpoint thing?" Wants ranking,
-tolerance, snippets, a handful of results. Today: **impossible**, because no message text
-is indexed. For `multica` sessions it is doubly impossible: their `first_prompt` is a
-harness preamble ending in a UUID, identical across thousands of rows, so the only
-searchable text those sessions have is a boilerplate paragraph and an id.
+This tool is used for exactly two things. Both were stated directly; neither is triage,
+and **"what's stuck or failing right now" is explicitly not a goal.** Design against
+these two and nothing else:
 
-**Triage** — "what's expensive, stuck, or failing?" Wants exactness, completeness, counts,
-and sorting. Today: partly served by the presets and sortable columns.
+**Review** — reading back what a session actually did. Wants to *find* the session, then
+*read* it. Finding is ranked recall: "where's the session where I fixed the WAL checkpoint
+thing?" Today finding is **impossible**, because no message text is indexed — and for
+`multica` sessions doubly so, since their `first_prompt` is a harness preamble ending in a
+UUID, identical across thousands of rows. Reading is **also impossible**: the detail panel
+shows metrics, a context plot and an agents table, and *not one line of message content*.
 
-Recall wants the best few rows; triage wants *all* the rows. A single box serves both only
-if the query itself declares which mode it's in — bare words mean recall, `field:value`
-means triage, and a query with both filters first and then ranks.
+**Token-usage investigation** — why did this session burn what it burned. Wants
+attribution: which requests grew the context, and what was in them. Today the context plot
+shows exactly *when* context grew and never *what* grew it, which leaves the investigation
+one click short of its answer every time.
+
+The two jobs converge on the same missing primitive, and it is not a better search box:
+**messages are not in the product at all.** §11 specifies that layer; search, review and
+attribution are three views over it. Ranked search (§10.5) still matters, but it is the
+*entry point* to review, not the feature — which is why the staging in §10.9 changed.
 
 ### 10.3 What I'd want as the person using this
 
@@ -894,12 +902,141 @@ CREATE VIRTUAL TABLE msg_fts USING fts5(
 
 ### 10.9 Stages
 
+Reordered 2026-09-15 once the two real jobs were known (§10.2). The message layer (§11)
+comes first: it is the prerequisite for both jobs, and the search stages are cheap once it
+exists.
+
+- **S0 — the message layer and token attribution (§11).** Serves both jobs directly, and
+  is the thing the product is currently missing. Do this first.
 - **S1 — the box, done right.** Query parser (terms, phrases, negation, facets over
   existing columns), per-term quoting, prefix-while-typing, presets writing into the box,
   query in the URL, `/` and Esc, match highlighting, honest zero-result state. No new
-  tables; this is worth shipping alone.
+  tables, so it can land in parallel with S0.
 - **S2 — content search.** `msg_fts` over prose, ranked session results with snippets,
-  ⌘K palette. The stage that makes recall possible at all.
-- **S3 — actions and within-session.** Bash commands indexed, `cmd:`/`tool:` facets,
-  per-session search on the timeline.
-- **S4 — query as lens.** The Overview charts take the same parsed query.
+  ⌘K palette. Turns "find the session" from impossible into one keystroke, which is the
+  front half of review.
+- **S3 — within-session.** Per-session search wired to the context plot and timeline;
+  Bash commands indexed, `cmd:`/`tool:` facets. The back half of review.
+- **S4 — query as lens.** The Overview charts take the same parsed query — "cost over
+  time, for sessions matching X". This is token investigation at corpus scale, so it
+  ranks higher for Yi than its number suggests.
+
+## 11. The message layer (specified 2026-09-15, not yet scheduled)
+
+§10 set out to design a search box and found a deeper gap: the index stores *metrics about*
+messages and, apart from `first_prompt`, **no messages**. Both jobs in §10.2 stop at that
+wall — review can't read a session, and token investigation can't see what filled a
+context. This section specifies the layer underneath both.
+
+### 11.1 What fills a context window
+
+Measured over the whole corpus, reproducible with `tsx scripts/measure-context-intake.mts`.
+Every `tool_result` is attributed to the tool that produced it via `tool_use_id`:
+
+| stream | bytes | share of intake |
+|---|---|---|
+| tool results | 417.9 MB | — |
+| assistant text | 24.3 MB | — |
+| user prompts | 9.0 MB | — |
+
+| tool | calls | total | share | avg | worst single result |
+|---|---|---|---|---|---|
+| Bash | 123,948 | 350.8 MB | **83.9%** | 2.9 KB | 29 KB |
+| Read | 6,403 | 53.8 MB | 12.9% | 8.6 KB | **570 KB** (~140k tokens) |
+| Agent | 4,276 | 10.2 MB | 2.4% | 2.4 KB | 23 KB |
+| everything else | — | 3.1 MB | 0.7% | — | — |
+
+Concentration: 2,757 sessions; the **top 1% hold 20%** of all tool-result bytes; median
+session takes in 29 KB, worst 6.4 MB.
+
+What this says:
+
+1. **Context is Bash output.** 84% of everything Claude reads back in this corpus. Not
+   prompts (9 MB), not Claude's own prose (24 MB) — command output. An investigation
+   feature that doesn't attribute Bash output is not an investigation feature.
+2. **`Read` is the tail risk.** 12.9% of the bytes from 5% of the calls, with a single
+   570 KB result — one tool call worth roughly 140k tokens, which on a 200k model is most
+   of the window gone in one step. These are exactly the events worth surfacing.
+3. **The problem is concentrated**, so a per-session view is the right granularity: 1% of
+   sessions cause a fifth of the intake, and the median session is unremarkable.
+4. §10.1's "tool results have no recall value" stands for *search* and is exactly wrong
+   for *attribution*. They are 93% of the bytes and the entire answer to "what burned my
+   context". Don't index them for text; **do** account for them.
+
+### 11.2 Store offsets, not text
+
+Transcripts are append-only in every observation so far (§1) — though the indexer already
+guards against rewrites, so the message layer must too (§11.5) — and it already streams
+every line. So the message layer records *where* each message is, not what it says:
+
+```sql
+CREATE TABLE message (
+  session_id   TEXT NOT NULL,
+  agent_id     TEXT,
+  source_file  TEXT NOT NULL,
+  byte_offset  INTEGER NOT NULL,   -- seek here, read one line, JSON.parse
+  byte_length  INTEGER NOT NULL,
+  ts           INTEGER NOT NULL,
+  seq          INTEGER NOT NULL,   -- order within the transcript
+  role         TEXT NOT NULL,      -- user | assistant | tool_result
+  tool_name    TEXT,               -- resolved from tool_use_id, NULL for prose
+  text_bytes   INTEGER NOT NULL,   -- the attribution weight
+  message_id   TEXT                -- assistant records only; dedupe key (§5)
+);
+```
+
+~580k rows for this corpus at roughly 40 B each — about 25 MB, against 1.9 GB of
+transcripts left on disk where they already are. Reading a message is a seek and one
+`JSON.parse`. The FTS table of §10.7 stays separate and holds only prose (32.5 MB → 60 MB),
+because search needs tokens and review needs bytes, and those are different jobs.
+
+This also keeps the **read-only, no-duplication** posture: the tool continues to be an
+index over `~/.claude`, not a second copy of it.
+
+### 11.3 Attributing real tokens, not estimated ones
+
+Bytes ÷ 4 is fine for the scale in §11.1 and **must not reach the UI** — §5 exists because
+the failure mode of this tool is confidently reporting wrong numbers. The real attribution
+uses the numbers already in the `request` table:
+
+- Between consecutive requests *i* and *i+1*, `context_tokens` grows by the tokens of
+  everything added in the gap: tool results, assistant output, user turns.
+- Split that measured delta across the messages in the gap **in proportion to their
+  `text_bytes`**. The total is then exact by construction, and only the split within a
+  gap is approximate.
+- **Compaction breaks the monotonicity** — context drops to a fraction of its previous
+  value. A negative delta is a compaction boundary, not an intake of negative tokens:
+  attribute nothing, mark the boundary, and start a new accumulation. The context plot
+  already makes these visible; the metric must agree with the picture.
+- A gap containing exactly one tool result — the common case, given 84% Bash — needs no
+  split at all: that delta *is* that tool call's cost, measured.
+
+Pin these in §5 alongside the other metric definitions before any of it is displayed.
+
+### 11.4 What the UI does with it
+
+**Review.** The detail panel gains the transcript it never had: messages in order, lazily
+fetched by offset, tool results collapsed to one line with their size (`Bash · 4.2 KB`)
+and expandable. The context plot becomes the scrollbar — click a point, land on the
+message. This is the feature that makes the tool usable for its most common job.
+
+**Investigation.** Under the context plot, a breakdown of the session's intake by tool and
+by individual call, sorted by cost, with the worst offenders named: *"this Read added
+138k tokens."* Clicking one jumps to it. Corpus-wide, the same aggregate answers "which
+tools cost me the most this week" — and that is the §10.9 S4 lens, which is why S4 matters
+more here than its position suggests.
+
+**Search.** Hits are messages, so a result can deep-link to a moment (§10.5) rather than
+to a session, and within-session hits become ticks on the timeline (§10.9 S3).
+
+### 11.5 Risks
+
+- **580k rows and a new table mean another `SCHEMA_VERSION` bump** — see §10.8. Fix the
+  enrichment-wipe problem *before* this, or every rebuild costs 25 minutes of titles.
+- **Offsets rot if a transcript is ever rewritten** rather than appended. §1 observed only
+  appends, but the indexer must verify: if a file's size shrank or its prefix hash changed,
+  drop and re-scan its messages rather than trusting stored offsets.
+- **Rendering a 6.4 MB session must not render 6.4 MB.** Virtualize, and never expand a
+  tool result by default.
+- **Proportional splitting within a gap is an approximation.** Label it as such where it
+  shows, exactly as cost is labeled an estimate (§9, item 3).

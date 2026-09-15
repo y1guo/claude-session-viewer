@@ -144,6 +144,15 @@ Measured 2026-09-15 for the search spec (`design.md` §10.1, reproduce with
 - **89% of tool calls are Bash**, so file-path facets are thin (3,784 distinct
   session/file pairs from Read/Edit/Write). The Bash command string is the real record
   of what a session did.
+- **Context intake is Bash output** (`tsx scripts/measure-context-intake.mts`): of
+  417.9 MB of tool results, **Bash is 83.9%** (123,948 calls) and `Read` 12.9% from only
+  6,403 calls — including one 570 KB result, ~140k tokens in a single tool call. Top 1%
+  of sessions hold 20% of all intake; the median session takes in 29 KB. Attribution by
+  tool is the answer to "why did this session burn tokens", and nothing in the UI shows
+  it yet (`design.md` §11).
+- **The detail panel shows no message content at all.** Metrics, context plot, agents,
+  errors — but you cannot read a session, and the context plot shows when context grew
+  without ever showing what grew it. This blocks both of the jobs the tool is used for.
 
 ## Environment
 
