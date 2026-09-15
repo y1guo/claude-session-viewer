@@ -79,6 +79,11 @@ interface AgentRecord {
   output_tokens: number;
 }
 
+/** Take `%`, `_` and the escape character itself literally in a user's search string. */
+function escapeLike(s: string): string {
+  return s.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
 function toRow(r: SessionRecord, cfg: Config, live: ReturnType<typeof readLiveSessions>, ctx: TitleContext): SessionRow {
   const liveEntry = live.get(r.session_id);
   const models = JSON.parse(r.models || "[]") as string[];
@@ -261,9 +266,13 @@ export function createRoutes(db: DB): Hono {
     }
     const q = p.get("q");
     if (q) {
-      where.push("(COALESCE(cwd,'') LIKE ? OR COALESCE(ai_title,'') LIKE ? OR COALESCE(first_prompt,'') LIKE ? OR session_id LIKE ?)");
-      const like = `%${q}%`;
-      args.push(like, like, like, like);
+      // Every field the title ladder (title.ts) can surface, so what the search matches is
+      // what the table shows. enriched_title especially: when an enricher is on it wins the
+      // ladder, and the prompt it was derived from usually shares none of its words.
+      const cols = ["cwd", "project_group", "enriched_title", "ai_title", "first_prompt", "pr_repository", "session_id"];
+      where.push(`(${cols.map((c) => `COALESCE(${c},'') LIKE ? ESCAPE '\\'`).join(" OR ")})`);
+      const like = `%${escapeLike(q)}%`;
+      args.push(...cols.map(() => like));
     }
 
     // Own-property check: a bare `SORTABLE[key]` resolves prototype keys like
