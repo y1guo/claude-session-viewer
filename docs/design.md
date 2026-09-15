@@ -706,3 +706,200 @@ Still open:
   other 33 groups are small and readable. So the question is narrower than it was: what
   should that one bucket collapse by (per day? per workspace?), and is a "Load more"
   pager enough in the meantime? Best answered by using the table.
+
+## 10. Search (specified 2026-09-15, not yet scheduled)
+
+Today's search box is a single `LIKE '%q%'` over four metadata columns. It was never
+designed; it accreted. This section specifies what it should become. Nothing here is
+scheduled — it is the target to build toward, in the stages of §10.9.
+
+### 10.1 What the corpus actually contains
+
+Measured over the whole corpus, reproducible with
+`tsx scripts/measure-search-corpus.mts --fts`:
+
+| | records | bytes |
+|---|---|---|
+| transcripts | 6,946 files (2,730 session + 4,216 subagent) | 1.9 GB |
+| user prompts (`promptSource` present) | 4,327 | 8.6 MB |
+| assistant prose | 26,566 | 24.0 MB |
+| thinking blocks | 70,643 | **0 B — text is stripped on disk**, only `signature` survives |
+| `tool_use` inputs | 137,413 | 45.1 MB (Bash is 122,091 of them) |
+| tool results | 143,553 | 438.3 MB |
+
+FTS5 prototypes over that corpus:
+
+| indexed | rows | text | index | build |
+|---|---|---|---|---|
+| prose (user + assistant) | 30,891 | 32.5 MB | **60.3 MB** | 6.1 s |
+| prose + Bash command strings | 152,983 | 67.4 MB | **124.8 MB** | 7.2 s |
+
+Query latency on the prototype: **0–15 ms**, including `COUNT(DISTINCT session_id)`
+across the whole index. Selectivity is the interesting number:
+
+| query | matching sessions |
+|---|---|
+| `review` | 2,700 / 2,728 (99%) |
+| `rate limit` | 47 (2%) |
+| `wal checkpoint` | 1 (0%) |
+
+Six consequences, each of which forces part of the design:
+
+1. **Prose is small.** 32.5 MB of it. Full-content search costs ~60 MB beside a 105 MB
+   index and 6 s of build time. There is no reason not to have it.
+2. **Tool results are 93% of the bytes and almost none of the recall value.** Nobody
+   searches for a directory listing. They are never indexed by default.
+3. **Thinking text is not on disk.** Any feature premised on searching Claude's reasoning
+   is impossible, not merely unbuilt. Don't promise it.
+4. **A common word matches 99% of sessions.** This is the finding that reshapes the
+   feature: once content is searchable, search stops being a filter and becomes a
+   *ranking* problem. A box that returns 2,700 rows has answered nothing.
+5. **Raw input cannot be handed to FTS5.** Of eight ordinary strings, five throw:
+   `YIG-2363` → `no such column: 2363`, `100%` → `syntax error near "%"`, likewise
+   `c++`, `foo:bar`, `(broken`. MATCH takes a query language, not a string. Every term
+   must be quoted on the way in, which means **the query language has to be ours.**
+6. **File-path facets are thin here.** Only 3,784 distinct (session, file) pairs, because
+   89% of tool calls are Bash — files get touched by `cat` and `sed`, not by `Read`. The
+   honest record of what a session *did* is the Bash command string, not a path list.
+
+### 10.2 The two jobs, which want opposite things
+
+**Recall** — "where's the session where I fixed the WAL checkpoint thing?" Wants ranking,
+tolerance, snippets, a handful of results. Today: **impossible**, because no message text
+is indexed. For `multica` sessions it is doubly impossible: their `first_prompt` is a
+harness preamble ending in a UUID, identical across thousands of rows, so the only
+searchable text those sessions have is a boilerplate paragraph and an id.
+
+**Triage** — "what's expensive, stuck, or failing?" Wants exactness, completeness, counts,
+and sorting. Today: partly served by the presets and sortable columns.
+
+Recall wants the best few rows; triage wants *all* the rows. A single box serves both only
+if the query itself declares which mode it's in — bare words mean recall, `field:value`
+means triage, and a query with both filters first and then ranks.
+
+### 10.3 What I'd want as the person using this
+
+Concretely, the things I would try and expect to work:
+
+- Type `review pr` and match "Review the PR" — **terms AND, not one substring.**
+- Type `enrich` and find `enriched_title` — measured: 5 hits exact, 68 with a prefix. The
+  last term gets an implicit `*` while typing.
+- Type `YIG-2363` and get that issue's sessions, with no thought about hyphens.
+- Search `rate limit`, see 47 sessions ranked, each with the sentence that matched — and
+  see at a glance that 47 is a useful answer while `review`'s 2,700 is not.
+- Click a result and land **at that moment in the session**, not at the top of it.
+- Search `cost:>1 last:7d` and get an exhaustive sortable table, not a ranked list.
+- Hit ⌘K from anywhere and jump to a session by name.
+- Reload the page, or send someone the URL, and still have my query.
+- Search inside one session and see the hits as ticks on the timeline that's already there.
+- Get told when a query found nothing *in the current date window* but would find things
+  outside it — with one click to widen. The date preset silently ANDs with the search
+  today, which reads as "no such session" when it means "not this week."
+
+### 10.4 The query language
+
+Principles: bare words always work; syntax is never required; every term is quoted before
+it reaches FTS5 (§10.1 fact 5); nothing the user types can produce a SQL error.
+
+```
+review pr                 both terms, ranked, prefix on the last while typing
+"review pr"               exact phrase
+review -draft             negation
+review OR audit           explicit disjunction, parenthesable
+group:ace cost:>1         facets: filter mode, exhaustive
+in:command tsx            restrict prose terms to one stream
+last:7d  after:2026-09-01 date window, subsumes the preset tabs
+```
+
+Facet vocabulary, all backed by columns that already exist: `group:` `cwd:` `branch:`
+`model:` `title:` `id:` `effort:`, `is:live` `is:error` `has:agents` `is:subagent`,
+`cost:>N` `ctx:>80%` `turns:>N` `calls:>N`, `after:` `before:` `last:`, and from the
+indexed streams `in:prompt|assistant|command`, `tool:Bash`, `cmd:git`.
+
+**The preset tabs write into the box.** `7d` puts `last:7d` in the query. One visible
+representation of the filter state, no invisible AND — which is the bug behind §10.3's
+last bullet.
+
+### 10.5 The result model
+
+Prose hits are messages; the table lists sessions. Results are therefore **sessions ranked
+by their best matching message**, carrying the snippet and the hit count, expandable to the
+individual hits, each hit deep-linking to its timestamp in the session.
+
+- **Ranking**: bm25 over prose, boosted when the match is in the title, cwd or first
+  prompt, and decayed by age. The boost is what keeps a session *titled* "Review PR …"
+  above one that said "review" once in passing — and with 99%-selective words, ranking is
+  the only thing standing between the user and a useless answer.
+- **Grouping** per session, so one chatty session can't flood the list. Measured at 8 ms.
+- **Counts always**: "1,240 messages in 312 sessions" tells the user whether to refine.
+- **Two presentations**: facet-only queries render the familiar exhaustive table; queries
+  with prose terms render ranked cards with snippets; mixed queries filter, then rank.
+  Ranking must never silently drop rows in filter mode — triage depends on completeness.
+
+### 10.6 Search as a lens, not a widget
+
+Once a query is a parsed object rather than a string, the same object can drive
+`/api/stats`: "cost over time, for sessions matching `rate limit`". Every chart in the
+Overview becomes conditional on the current query. That is the difference between a table
+with a filter box and a tool for asking questions about your own usage — and it is the
+reason to build the parser properly rather than bolting terms onto a `LIKE`.
+
+The same parser also serves a per-session box in the detail panel, scoped to one session,
+rendering hits as ticks on the existing timeline SVG with n/N navigation.
+
+### 10.7 Index schema
+
+```sql
+CREATE VIRTUAL TABLE msg_fts USING fts5(
+  text,
+  session_id UNINDEXED, agent_id UNINDEXED, role UNINDEXED,
+  ts UNINDEXED, source_file UNINDEXED,
+  tokenize = "unicode61 remove_diacritics 2 tokenchars '-_/.'"
+);
+```
+
+- `tokenchars` keeps `YIG-2363`, `snake_case` and `src/server/paths.ts` as single tokens.
+- Populated inside the indexer's existing per-line loop — it already parses every record,
+  so this is not a second pass over 1.9 GB.
+- `role` is `user | assistant | command`. Rows: user prompts, assistant text, Bash command
+  strings, Agent descriptions. **Never tool results.**
+- `source_file` exists so incremental reindex can delete a file's rows and reinsert them,
+  which is exactly how the `request` table is already pruned on a changed file. The
+  mtime-polling sweep drives it (not chokidar — see HANDOFF, it dies on ~1,900 dirs).
+- `INSERT INTO msg_fts(msg_fts) VALUES('optimize')` after a bulk build.
+- Config tier `search.index`: `prose` (60 MB) | `prose+commands` (125 MB) | `off`.
+  Defaults to `prose`; the sizes are measured (§10.1), so document them in
+  `config.example.json` rather than making the user discover them.
+- Substring-inside-a-token is impossible with this tokenizer (`heckpoint` finds nothing).
+  That is what `LIKE` does today, so **metadata keeps its `LIKE` path** — FTS for prose,
+  `LIKE` for cwd/title/id. A `trigram` index over metadata is the upgrade if that ever
+  proves too coarse.
+
+### 10.8 Risks
+
+- **The index becomes as sensitive as `~/.claude`.** It will hold the full text of every
+  prompt and reply outside the directory it came from. §7 already binds to 127.0.0.1 with
+  no auth and no outbound calls; this raises the stakes on all three, and the state dir
+  should be created `0700`.
+- **A schema bump rebuilds everything, and today that silently destroys enrichment.**
+  Observed on 2026-09-15: restarting the service onto `SCHEMA_VERSION = 7` dropped the
+  tables, and with them all 2,630 `enriched_title` values, which then refetch from an
+  external CLI at 200 per 2 minutes — ~25 minutes of degraded titles. Enriched titles come
+  from a *service*, not from the transcripts, so a transcript-schema change must not
+  discard them. **Fix this before adding a table that forces more rebuilds:** preserve
+  `enriched_title` / `enrich_attempted_at` / `enrich_key` across a rebuild, or move them to
+  a table the rebuild doesn't drop.
+- **Ranking is where this feature will be judged**, and it is the part with no obviously
+  correct answer. Tune it against real queries on the real corpus, not synthetic ones.
+
+### 10.9 Stages
+
+- **S1 — the box, done right.** Query parser (terms, phrases, negation, facets over
+  existing columns), per-term quoting, prefix-while-typing, presets writing into the box,
+  query in the URL, `/` and Esc, match highlighting, honest zero-result state. No new
+  tables; this is worth shipping alone.
+- **S2 — content search.** `msg_fts` over prose, ranked session results with snippets,
+  ⌘K palette. The stage that makes recall possible at all.
+- **S3 — actions and within-session.** Bash commands indexed, `cmd:`/`tool:` facets,
+  per-session search on the timeline.
+- **S4 — query as lens.** The Overview charts take the same parsed query.

@@ -128,6 +128,23 @@ All measured against this machine's `~/.claude` on 2026-09-01. Full detail in
   store `bytes_parsed` per file and seek to it. No file was observed containing more
   than one `sessionId`.
 
+Measured 2026-09-15 for the search spec (`design.md` §10.1, reproduce with
+`tsx scripts/measure-search-corpus.mts --fts`):
+
+- **Searchable prose is tiny**: user prompts 8.6 MB + assistant text 24.0 MB = 32.5 MB,
+  against 438 MB of tool results in a 1.9 GB corpus. An FTS5 index over the prose is
+  60 MB and builds in 6 s, so content search is affordable; indexing tool results is not
+  worth 7× the size.
+- **Thinking text is stripped on disk.** 70,643 thinking blocks, every one an empty
+  string with only a `signature`. Nothing can search Claude's reasoning.
+- **A common word matches 99% of sessions** (`review` → 2,700 of 2,728). Content search
+  is a ranking problem, not a filter problem.
+- **Raw user input is not a valid FTS5 query.** `YIG-2363`, `100%`, `c++`, `foo:bar` and
+  `(broken` all throw. Quote every term before it reaches MATCH.
+- **89% of tool calls are Bash**, so file-path facets are thin (3,784 distinct
+  session/file pairs from Read/Edit/Write). The Bash command string is the real record
+  of what a session did.
+
 ## Environment
 
 - macOS (darwin 25.6), Node **v24.15.0**, npm 11.12.1, `tsx` installed globally, `uv`
@@ -175,6 +192,11 @@ indexer, run `npm test` — these are the cases that matter:
   dies). Polling replaced it. Don't reintroduce a recursive watcher.
 - **The context limit is per session, from config.** Hardcoding 200k in the UI made every
   percentage wrong for anyone running a long-context model.
+- **A `SCHEMA_VERSION` bump silently destroys enrichment.** Observed 2026-09-15: a restart
+  onto version 7 dropped every table, taking all 2,630 `enriched_title` values with it.
+  They refetch from an external CLI at 200 per 2 min, so titles are degraded for ~25 min
+  after any schema change. Enriched titles come from a service, not from the transcripts;
+  a transcript-schema rebuild must stop discarding them (`design.md` §10.8).
 
 ## Hard constraints
 
