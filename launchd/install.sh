@@ -2,10 +2,10 @@
 # install.sh — install or refresh the claude-session-viewer LaunchAgent.
 #
 # Generates ~/Library/LaunchAgents/com.y1guo.claude-session-viewer.plist with
-# absolute, machine-specific paths resolved at install time (node/tsx live under
-# nvm and change on Node upgrades, so the plist is never committed). It installs
-# deps, builds the UI, creates the log dir, lints the plist, then (re)loads the
-# agent via launchctl.
+# machine-specific paths (so the plist is never committed). The agent runs
+# launchd/run.sh, which resolves `node` at every start — an nvm upgrade that
+# removes the old version does not break it. It installs deps, builds the UI,
+# creates the log dir, lints the plist, then (re)loads the agent via launchctl.
 #
 # Re-run this after every `git pull` — it rebuilds the UI and restarts the agent.
 #
@@ -34,11 +34,10 @@ esac
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-SERVER_TS="$REPO_DIR/src/server/main.ts"
+RUN_SH="$SCRIPT_DIR/run.sh"
 TSX_BIN="$REPO_DIR/node_modules/.bin/tsx"
 
-# Resolve the toolchain in the user's interactive shell, where nvm's node is on
-# PATH. launchd's environment does NOT have this, so bake the paths into the plist.
+# The shell's node: required up front, and the plist PATH fallback for non-nvm installs.
 NODE_BIN="$(command -v node || true)"
 if [ -z "$NODE_BIN" ]; then
   echo "ERROR: 'node' not found on PATH — activate nvm / install Node first." >&2
@@ -52,9 +51,23 @@ STDERR_LOG="$LOG_DIR/launchd.err.log"
 LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
 PLIST_DEST="$LAUNCH_AGENTS_DIR/$LABEL.plist"
 
-# PATH baked into the plist. Homebrew is included so an optional enricher command
-# (see config.example.json) is findable; without it the enricher silently no-ops.
+# PATH baked into the plist. run.sh prepends nvm's default node when nvm exists;
+# $NODE_DIR is the fallback for non-nvm installs (Volta, a custom prefix, ...).
+# Homebrew is included so an optional enricher command (see config.example.json) is
+# findable; without it the enricher silently no-ops.
 PLIST_PATH_VALUE="$NODE_DIR:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+NVM_DIR_VALUE="${NVM_DIR:-$HOME/.nvm}"
+
+# Build with the node the agent will run, not the one active in this shell: npm ci
+# compiles better-sqlite3 for one Node major, so a shell on another version (an
+# .nvmrc, `nvm use 22`) would leave the agent crash-looping on load. Ask run.sh
+# under launchd's environment so the two resolutions cannot drift apart.
+AGENT_NODE="$(env -i HOME="$HOME" PATH="$PLIST_PATH_VALUE" NVM_DIR="$NVM_DIR_VALUE" \
+  /bin/bash "$RUN_SH" --print-node)" || exit 1
+if [ "$AGENT_NODE" != "$NODE_BIN" ]; then
+  echo "Using the agent's node $AGENT_NODE (this shell has $NODE_BIN)"
+fi
+export PATH="$(dirname "$AGENT_NODE"):$PATH"
 
 # 1. Dependencies + UI build. npm ci honors the committed lockfile.
 if [ "$DRY_RUN" -eq 0 ]; then
@@ -84,9 +97,8 @@ cat > "$PLIST_TMP" <<PLIST
     <string>$LABEL</string>
     <key>ProgramArguments</key>
     <array>
-        <string>$NODE_BIN</string>
-        <string>$TSX_BIN</string>
-        <string>$SERVER_TS</string>
+        <string>/bin/bash</string>
+        <string>$RUN_SH</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
@@ -102,6 +114,8 @@ cat > "$PLIST_TMP" <<PLIST
         <string>$PLIST_PATH_VALUE</string>
         <key>HOME</key>
         <string>$HOME</string>
+        <key>NVM_DIR</key>
+        <string>$NVM_DIR_VALUE</string>
     </dict>
     <key>StandardOutPath</key>
     <string>$STDOUT_LOG</string>
@@ -133,6 +147,12 @@ echo "Installed $PLIST_DEST"
 
 DOMAIN="gui/$(id -u)"
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+# bootout returns before the old instance is fully torn down; bootstrapping during
+# that window fails with "5: Input/output error" and leaves the agent unloaded.
+for _ in $(seq 1 50); do
+  launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || break
+  sleep 0.2
+done
 if launchctl bootstrap "$DOMAIN" "$PLIST_DEST"; then
   launchctl enable "$DOMAIN/$LABEL" 2>/dev/null || true
   echo "Loaded $LABEL into $DOMAIN"

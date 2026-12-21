@@ -29,10 +29,14 @@ To have the viewer start at login and stay up, install it as a LaunchAgent:
 ./launchd/install.sh --dry-run    # just print the plist; change nothing
 ```
 
-The plist is **generated at install time** and never committed: it bakes in absolute
-paths to `node` and `tsx`, which move whenever you change Node versions under nvm.
-`KeepAlive` is on, so launchd restarts the process if it ever dies (throttled to once
-per 30s).
+The plist is **generated at install time** and never committed, since it holds
+machine-specific paths. It runs `launchd/run.sh`, which finds `node` each time it starts
+(nvm's `default` alias if nvm is installed, otherwise `node` on `PATH`), so a patch or
+minor Node upgrade that removes the old version doesn't break the agent. The installer
+builds dependencies with that same `node`, whatever your shell has active. If you switch
+the nvm default to a different Node **major**, re-run the installer:
+`better-sqlite3` is a native module built for one major version. `KeepAlive` is on, so
+launchd restarts the process if it ever dies (throttled to once per 30s).
 
 **After updating the repo, re-run the installer** — a `git pull` changes both the server
 and the built UI, and only `install.sh` rebuilds the UI:
