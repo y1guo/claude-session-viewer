@@ -31,7 +31,11 @@ const STOCK_TITLE = "Local session (from a project)";
 
 function tidy(s: string): string {
   const oneLine = s.replace(/\s+/g, " ").trim();
-  return oneLine.length > MAX_LEN ? `${oneLine.slice(0, MAX_LEN - 1)}…` : oneLine;
+  if (oneLine.length <= MAX_LEN) return oneLine;
+  const cut = oneLine.slice(0, MAX_LEN - 1);
+  // End on a whole word, unless the text has no spaces to end on.
+  const space = /\s/.test(oneLine[MAX_LEN - 1]!) ? cut.length : cut.lastIndexOf(" ");
+  return `${space > MAX_LEN / 2 ? cut.slice(0, space) : cut}…`;
 }
 
 function fill(template: string, m: RegExpExecArray): string {

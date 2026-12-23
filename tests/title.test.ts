@@ -14,6 +14,13 @@ const base: TitleInputs = {
 const empty = { boilerplate: new Set<string>() };
 
 describe("titleFor", () => {
+  it("shortens a long title at a word, or anywhere when it has no spaces", () => {
+    const words = titleFor({ ...base, aiTitle: "sketches ".repeat(40) }, defaultConfig, empty);
+    expect(words).toMatch(/ sketches…$/);
+    expect(words.length).toBeLessThanOrEqual(120);
+    expect(titleFor({ ...base, aiTitle: "图".repeat(300) }, defaultConfig, empty)).toHaveLength(120);
+  });
+
   it("prefers an enricher result, then the session's own title", () => {
     expect(titleFor({ ...base, enrichedTitle: "ENR-1 · real title", aiTitle: "generated" }, defaultConfig, empty)).toBe(
       "ENR-1 · real title",
