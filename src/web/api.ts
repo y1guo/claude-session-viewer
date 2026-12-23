@@ -97,7 +97,7 @@ interface LoadState {
 
 /** While a refresh is still under way its own time is not proven, so the one before it stays. */
 const nextLoad = (l: LoadState, scope: string): LoadState => ({
-  scope, tick: l.tick + 1, at: Date.now(), pending: false, before: loading > 0 ? l.before : { at: l.at, pending: l.pending },
+  scope, tick: l.tick + 1, at: Date.now(), pending: false, before: loading > 0 ? { at: l.before.at, pending: l.before.pending || l.pending } : { at: l.at, pending: l.pending },
 });
 
 export const RefreshContext = createContext<Refresh | null>(null);
@@ -126,7 +126,7 @@ export function useRefresh(scope: string): Refresh {
     let source: EventSource;
     let timer: number | undefined;
     let lost = false;
-    const setPending = (): void => setLoad((l) => ({ ...l, pending: true }));
+    const setPending = (): void => setLoad((l) => (l.pending ? l : { ...l, pending: true }));
     const connect = (): void => {
       source = new EventSource("/api/events");
       source.addEventListener("reindexed", setPending);
