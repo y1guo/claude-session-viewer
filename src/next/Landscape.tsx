@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import type { DeepCall, DeepEvent, DeepTool } from "../shared/deep.js";
 import { clock, LAYER, REBUILD, span, tokens } from "./format.js";
 import { calm } from "./route.js";
@@ -219,7 +219,7 @@ export function Landscape({ calls, tools, events, at, onAt, layer, limit }: { ca
           })}
         </div>
       )}
-      <input className="scrub" type="range" min={0} max={Math.max(0, n - 1)} value={at} onChange={(e) => onAt(Number(e.target.value))} aria-label="Call" aria-valuetext={`Call ${at + 1} of ${n}`} />
+      <input className="scrub" style={{ "--at": `${n > 1 ? (at / (n - 1)) * 100 : 0}%` } as CSSProperties} type="range" min={0} max={Math.max(0, n - 1)} value={at} onChange={(e) => onAt(Number(e.target.value))} aria-label="Call" aria-valuetext={`Call ${at + 1} of ${n}`} />
       <div className="zoom">
         <button className="btn" aria-label="Zoom out" data-tip="Show more calls" disabled={b - a >= n} onClick={() => zoom(2.2, at)}>−</button>
         <button className="btn" aria-label="Zoom in" data-tip="Show fewer calls, larger" disabled={b - a <= Math.min(12, n)} onClick={() => zoom(1 / 2.2, at)}>+</button>

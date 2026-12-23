@@ -133,7 +133,8 @@ between the two.
 
 `⌘K` searches the full text of all transcripts. Each page has a **Source** that says
 which of its numbers were recorded, calculated or estimated. Point at a number or a heading for
-what it means; **Guide** explains all of them on one page. **Settings** holds the theme,
+what it means; **Guide** explains all of them on one page. **Settings** holds the style
+(the viewer's own, Material, Liquid Glass, Fluent or Terminal, each in light and dark),
 automatic refresh, and **Interpretations**, which switches off everything that is a reading of
 the data rather than the data. The sidebar lists the sessions that are open and those you viewed
 last in this browser. Claude Code records the full

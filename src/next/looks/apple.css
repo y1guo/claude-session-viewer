@@ -1,0 +1,93 @@
+/* Apple's Liquid Glass on the Mac, after the Human Interface Guidelines: glass only for what floats
+   (sidebar, menus, tooltips, dialogs, the pinned list head), quiet fills in the content below it,
+   capsules for large controls, corners concentric with what holds them, and the system colors. */
+@scope ([data-look="apple"]) to ([data-look]) {
+  :scope {
+    --bg: light-dark(#fff, #1c1c1e);
+    --side: transparent;
+    --panel: light-dark(#f2f2f7, #2c2c2e);
+    --lift: light-dark(#fff, #3a3a3c);
+    --hover: light-dark(#e5e5ea, #3a3a3c);
+    --ink: light-dark(#1d1d1f, #f5f5f7);
+    --ink2: light-dark(#48484a, #d1d1d6);
+    --mute: light-dark(#636366, #b4b4b9);
+    --line: light-dark(#e5e5ea, #38383a);
+    --sys: light-dark(#8e8e93, #8e8e93);
+    --tools: light-dark(#0088ff, #0091ff);
+    --rules: light-dark(#00b2be, #00d2e0);
+    --you: light-dark(#ffa600, #ffd600);
+    --claude: light-dark(#34c759, #30d158);
+    --res: light-dark(#ff383c, #ff4245);
+    --redo: light-dark(#ffb300, #ffd600);
+    --go: light-dark(#1e6ef4, #5cb8ff);
+    --accent: #1e6ef4;
+    --aside: 240px;
+    --fill: light-dark(#78788024, #7878804d);
+    --fill2: light-dark(#7878803d, #78788070);
+    --glass: light-dark(#fbfbfdb8, #2a2a2dad);
+    --rim: inset 0 0 0 .5px light-dark(#ffffffd9, #ffffff38), inset 0 1px 1px light-dark(#fff, #ffffff4d), inset 0 -1px 1px light-dark(#ffffff80, #ffffff14);
+    --float: 0 0 0 .5px light-dark(#0000001f, #00000080), 0 10px 34px light-dark(#0000002b, #00000080);
+    --ease: linear(0, .029 2.2%, .118 4.8%, .625 15.6%, .826 20.9%, .962 26.6%, 1.008 30%, 1.034 34%, 1.041 39%, 1.012 54%, 1.001 69%, 1);
+    --sans: system-ui, -apple-system, "SF Pro Text", "Geist", "PingFang SC", sans-serif;
+    --mono: "SF Mono", ui-monospace, "Geist Mono", monospace;
+  }
+  h1 { font-weight: 700; letter-spacing: -.022em; font-size: clamp(25px, 2.5vw, 33px); }
+  h2 { font-size: 18px; font-weight: 700; letter-spacing: -.014em; }
+  .fact dd, .total b, .finds li > b, .keys b { font-weight: 600; letter-spacing: -.022em; }
+
+  /* The glass has something to bend: a soft light behind the sidebar, as from the desktop. */
+  .app { position: relative; isolation: isolate; }
+  .app::before { content: ""; position: absolute; z-index: -1; inset: 0 auto 0 0; width: calc(var(--aside) + 50px); mask: linear-gradient(90deg, #000 70%, transparent); background: linear-gradient(light-dark(#8fc3ff61, #2f5fa85c), light-dark(#c7a6ff57, #6a45a04d) 420px, light-dark(#ffb9a357, #8d4a4440) 820px, light-dark(#9fe3d457, #2c6f6b40) 1240px); }
+  .app > aside { margin: 8px 0 8px 8px; top: 8px; height: calc(100vh - 16px); padding: 20px 10px 12px; border: 0; border-radius: 22px; background: var(--glass); backdrop-filter: blur(28px) saturate(1.8); box-shadow: var(--rim), var(--float); }
+  .brand { font-weight: 700; }
+  .jump { min-height: 34px; border-radius: 17px; background: var(--fill); box-shadow: none; } .jump:hover { box-shadow: none; background: var(--fill2); }
+  nav[aria-label="Pages"] a { min-height: 34px; border-radius: 12px; padding: 0 10px; color: var(--ink); } nav svg { color: var(--go); }
+  nav[aria-label="Pages"] a:hover, .nearby a:hover, .foot a:hover { background: var(--fill); }
+  nav[aria-label="Pages"] a[aria-current] { background: var(--fill2); box-shadow: none; font-weight: 600; color: var(--ink); }
+  .nearby a { min-height: 30px; border-radius: 12px; padding: 0 10px; } .nearby a[aria-current] { background: var(--fill2); } .nearby h2 { font-weight: 600; font-size: 12px; padding-inline: 10px; }
+  .foot a { min-height: 30px; border-radius: 15px; }
+
+  .btn { min-height: 34px; min-width: 34px; border-radius: 17px; background: var(--fill); box-shadow: none; font-size: 14px; font-weight: 500; transition: transform .4s var(--ease); }
+  .btn:hover:not(:disabled) { background: var(--fill2); } .btn:active:not(:disabled) { transform: scale(1.045); }
+  .btn.pri { background: var(--accent); color: #fff; font-weight: 600; } .btn.pri:hover:not(:disabled) { background: color-mix(in srgb, #000 10%, var(--accent)); }
+  .refresh .btn { min-height: 36px; border-radius: 18px; } .refresh .btn.news { box-shadow: none; } .refresh .btn.news::after { background: light-dark(#ff383c, #ff4245); }
+  .boxhead .btn, .rawbar .btn { min-height: 30px; }
+
+  .seg, .box .seg { padding: 2px; border-radius: 18px; background: var(--fill); box-shadow: none; }
+  .seg > *, .boxhead .seg > *, .rawbar .seg > * { min-height: 30px; border-radius: 15px; padding: 0 14px; font-size: 14px; font-weight: 500; color: var(--ink); } .lanehead .seg button { min-height: 26px; }
+  .seg [aria-pressed="true"], .seg [aria-current] { background: light-dark(#fff, #636366); color: var(--ink); font-weight: 600; box-shadow: 0 1px 4px #0000002b; }
+
+  .toggle i { width: 54px; height: 24px; border-radius: 12px; background: light-dark(#78788052, #7878807a); }
+  .toggle i::after { width: 32px; height: 20px; top: 2px; left: 2px; border-radius: 10px; background: #fff; box-shadow: 0 1px 4px #0000003d; transition: transform .45s var(--ease), scale .45s var(--ease); }
+  .toggle[aria-checked="true"] i { background: light-dark(#34c759, #30d158); } .toggle[aria-checked="true"] i::after { background: #fff; transform: translateX(18px); }
+  .toggle:active i::after { scale: 1.12 1.3; background: #ffffffb3; box-shadow: 0 1px 6px #00000047, inset 0 0 3px #fff; }
+
+  .choice, input[type="search"] { border-radius: 17px; background: var(--fill); box-shadow: none; } .choice { height: 34px; min-height: 0; font-size: 14px; } .zoom { bottom: -42px; } input[type="search"] { min-height: 34px; padding: 0 14px; }
+  .choice:hover, input[type="search"]:hover { background: var(--fill2); }
+  .options { border-radius: 18px; background: var(--glass); backdrop-filter: blur(30px) saturate(1.8); box-shadow: var(--rim), var(--float); animation-duration: .42s; }
+  .options [role="option"] { border-radius: 14px; font-size: 14px; color: var(--ink); } .options [role="option"].on { background: var(--accent); color: #fff; } .options .on small { color: #ffffffd9; }
+  .hint, .tip { background: var(--glass); color: var(--ink); backdrop-filter: blur(24px) saturate(1.8); border-radius: 14px; box-shadow: var(--rim), var(--float); } .tip span { opacity: 1; }
+  .lanehead.stick { background: color-mix(in srgb, var(--bg) 74%, transparent); backdrop-filter: blur(16px) saturate(1.6); }
+
+  .lane { border-radius: 14px; } .lane:hover { background: var(--panel); }
+  .box, .set > aside.total { border-radius: 22px; } .finds li { border-radius: 18px; } .problem, .why { border-radius: 16px; }
+  .rowed > section { border: 0; padding: 16px 0; } .rowed > section:not(.whole) > div { background: var(--panel); border-radius: 20px; padding: 20px; }
+  .kinds button { border-radius: 16px; font-family: var(--sans); background: var(--fill); } .kinds button:hover { background: var(--fill2); } .kinds button[aria-pressed="true"] { background: var(--accent); color: #fff; } .kinds .more { box-shadow: none; }
+  .tube { border-radius: 24px; }
+  .scrub::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--accent) var(--at), var(--fill2) 0); }
+  .scrub::-webkit-slider-thumb { width: 30px; height: 20px; margin-top: -7px; border: 0; border-radius: 10px; background: #fff; box-shadow: 0 0 0 .5px #0000001f, 0 2px 7px #00000042; } .scrub:active::-webkit-slider-thumb { background: #ffffff8c; box-shadow: inset 0 0 4px #fff, 0 0 0 .5px #00000026, 0 3px 10px #0000004d; }
+  .scrub::-moz-range-track { height: 6px; border-radius: 3px; background: var(--fill2); } .scrub::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accent); } .scrub::-moz-range-thumb { width: 30px; height: 20px; border: 0; border-radius: 10px; background: #fff; box-shadow: 0 0 0 .5px #0000001f, 0 2px 7px #00000042; }
+
+  dialog { background: light-dark(#fbfbfdd9, #28282bd9); backdrop-filter: blur(40px) saturate(1.8); box-shadow: var(--rim), var(--float); transition: opacity .2s, transform .45s var(--ease), overlay .45s allow-discrete, display .45s allow-discrete; } dialog::backdrop { background: #0000002e; }
+  .palette { border-radius: 28px; } .hits button { border-radius: 14px; } .hits button[aria-selected="true"] { background: var(--accent); color: #fff; } .hits button[aria-selected="true"] :is(small, .mute, .state) { color: #ffffffd9; } .hits button[aria-selected="true"] mark { background: #ffffff3d; }
+  .drawer { height: calc(100dvh - 16px); margin: 8px 8px 8px auto; border-radius: 26px; }
+}
+@media (max-width: 860px) {
+  @scope ([data-look="apple"]) to ([data-look]) { .app::before { width: 100%; height: 220px; mask: linear-gradient(#000, transparent); } .app > aside { height: auto; margin: 8px 8px 0; padding: 8px; } .foot a { border-radius: 17px; width: 34px; height: 34px; box-shadow: none; background: var(--fill); } .drawer { width: calc(100vw - 16px); border-radius: 26px; } }
+}
+@media (prefers-reduced-transparency: reduce) {
+  @scope ([data-look="apple"]) to ([data-look]) { :scope { --glass: light-dark(#f7f7fa, #2a2a2d); } .app::before { display: none; } .app > aside, .options, .hint, .tip, .lanehead.stick, dialog { backdrop-filter: none; } .lanehead.stick { background: var(--bg); } dialog { background: var(--glass); } }
+}
+@media (prefers-contrast: more) {
+  @scope ([data-look="apple"]) to ([data-look]) { .btn, .seg, .choice, input[type="search"], .jump, .toggle i { box-shadow: inset 0 0 0 1px var(--mute); } }
+}

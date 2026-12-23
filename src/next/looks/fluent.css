@@ -1,0 +1,86 @@
+/* Microsoft Fluent 2, after fluent2.microsoft.design and its token files: pages as a layer on a
+   Mica base, 4 pixel corners, thin strokes with a heavier foot, the short bar beside or under
+   what is selected, Acrylic for what goes away by itself, and short decelerating motion. */
+@scope ([data-look="fluent"]) to ([data-look]) {
+  :scope {
+    --mica: light-dark(#f0f0f0, #141414);
+    --bg: light-dark(#fafafa, #1f1f1f);
+    --side: transparent;
+    --panel: light-dark(#f0f0f0, #292929);
+    --card: light-dark(#fff, #292929);
+    --lift: light-dark(#fff, #292929);
+    --hover: light-dark(#e6e6e6, #3d3d3d);
+    --ink: light-dark(#242424, #fff);
+    --ink2: light-dark(#424242, #d6d6d6);
+    --mute: light-dark(#616161, #adadad);
+    --line: light-dark(#e0e0e0, #3d3d3d);
+    --stroke: light-dark(#d1d1d1, #666);
+    --foot: light-dark(#616161, #adadad);
+    --go: light-dark(#0f6cbd, #479ef5);
+    --brand: light-dark(#0f6cbd, #115ea3);
+    --round: .5;
+    --near: 0 0 2px light-dark(#0000001f, #0000003d), 0 2px 4px light-dark(#00000024, #00000047);
+    --far: 0 0 2px light-dark(#0000001f, #0000003d), 0 8px 16px light-dark(#00000024, #00000047);
+    --acrylic: light-dark(#fcfcfcd9, #2c2c2ce0);
+    --ease: cubic-bezier(.1, .9, .2, 1);
+    --sans: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, "Geist", "PingFang SC", sans-serif;
+    --mono: "Cascadia Code", Consolas, "SF Mono", "Geist Mono", ui-monospace, monospace;
+    background: var(--mica);
+    font-size: 14px;
+  }
+  body { background: var(--mica); font-size: 14px; }
+  h1 { font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -.01em; }
+  h2 { font-weight: 600; letter-spacing: 0; } h3 { font-weight: 600; }
+  .fact dd, .total b, .finds li > b, .keys b { font-weight: 600; letter-spacing: -.01em; }
+  :focus-visible { outline-color: var(--ink); }
+
+  .app { position: relative; isolation: isolate; }
+  .app::before { content: ""; position: absolute; z-index: -1; inset: 0 0 0 var(--aside); background: var(--bg); border-radius: 8px 0 0; box-shadow: 0 0 0 1px var(--line); }
+  .app > aside { border: 0; padding-inline: 6px; }
+  .jump, .choice, input[type="search"] { min-height: 32px; border-radius: 4px; background: var(--card); box-shadow: inset 0 0 0 1px var(--stroke), inset 0 -1px 0 var(--foot); }
+  .jump:hover { box-shadow: inset 0 0 0 1px var(--stroke), inset 0 -1px 0 var(--ink); } .jump { margin: 0 6px; }
+  nav[aria-label="Pages"] a { position: relative; min-height: 36px; border-radius: 4px; } nav[aria-label="Pages"] a:hover, .nearby a:hover, .foot a:hover { background: light-dark(#e3e3e3, #292929); }
+  nav[aria-label="Pages"] a[aria-current] { background: light-dark(#e6e6e6, #292929); box-shadow: none; font-weight: 600; } nav a[aria-current] svg { color: var(--go); }
+  nav[aria-label="Pages"] a[aria-current]::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--go); }
+  .nearby a, .foot a { border-radius: 4px; min-height: 32px; } .nearby a[aria-current] { background: light-dark(#e6e6e6, #292929); } .nearby h2 { font-weight: 600; font-size: 12px; } .refresh .btn { margin: 0 6px; }
+
+  .btn { min-height: 32px; min-width: 32px; padding: 0 12px; border-radius: 4px; background: var(--card); box-shadow: inset 0 0 0 1px var(--stroke); font-weight: 600; font-size: 14px; }
+  .btn:hover:not(:disabled) { background: light-dark(#f5f5f5, #3d3d3d); box-shadow: inset 0 0 0 1px light-dark(#c7c7c7, #757575); } .btn:active:not(:disabled) { transform: none; background: light-dark(#e0e0e0, #1f1f1f); }
+  .btn.pri { background: var(--brand); color: #fff; box-shadow: none; } .btn.pri:hover:not(:disabled) { background: light-dark(#115ea3, #0f6cbd); box-shadow: none; } .btn.pri:active:not(:disabled) { background: #0c3b5e; }
+  .refresh .btn.news { box-shadow: inset 0 0 0 1px var(--stroke); } .refresh .btn.news::after { background: var(--go); }
+
+  /* A tab list: the bar under the selected one, nothing around them. */
+  .seg, .box .seg { padding: 0; background: none; box-shadow: none; border-radius: 0; }
+  .seg > *, .boxhead .seg > *, .rawbar .seg > * { position: relative; min-height: 34px; padding: 0 12px; border-radius: 4px; font-size: 14px; } .lanehead .seg button { min-height: 32px; padding: 0 10px; }
+  .seg > *:hover { background: light-dark(#ebebeb, #333); }
+  .seg [aria-pressed="true"], .seg [aria-current] { background: none; box-shadow: none; font-weight: 600; } .seg [aria-pressed="true"]:hover, .seg [aria-current]:hover { background: light-dark(#ebebeb, #333); }
+  .seg > *::after { content: ""; position: absolute; left: 12px; right: 12px; bottom: 0; height: 3px; border-radius: 2px; } .seg > *:hover::after { background: var(--stroke); } .seg [aria-pressed="true"]::after, .seg [aria-current]::after, .seg [aria-pressed="true"]:hover::after { background: var(--go); }
+
+  .toggle i { width: 40px; height: 20px; border-radius: 10px; background: none; box-shadow: inset 0 0 0 1px var(--foot); transition: none; } .toggle:hover i { background: light-dark(#ebebeb, #333); }
+  .toggle i::after { width: 14px; height: 14px; background: var(--foot); box-shadow: none; transition: transform .2s cubic-bezier(.33, 0, .67, 1); }
+  .toggle[aria-checked="true"] i { background: var(--brand); box-shadow: none; } .toggle[aria-checked="true"] i::after { background: #fff; transform: translateX(20px); }
+
+  .choice { height: 32px; } .zoom { bottom: -40px; } .choice:hover { background: var(--card); box-shadow: inset 0 0 0 1px light-dark(#c7c7c7, #757575), inset 0 -1px 0 var(--ink); }
+  .choice[aria-expanded="true"], input[type="search"]:focus { outline: 0; box-shadow: inset 0 0 0 1px var(--stroke), inset 0 -2px 0 var(--go); }
+  .options { border-radius: 8px; background: var(--acrylic); backdrop-filter: blur(30px) saturate(1.25); box-shadow: 0 0 0 1px var(--line), var(--far); animation-duration: .25s; }
+  .options [role="option"] { position: relative; border-radius: 4px; } .options [role="option"].on { background: light-dark(#0000000f, #ffffff17); } .options [aria-selected="true"]::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--go); } .options svg { color: var(--go); }
+  .hint, .tip { border-radius: 4px; background: var(--card); color: var(--ink); box-shadow: 0 0 0 1px var(--line), var(--far); } .tip span { opacity: 1; }
+
+  .box, .finds li, .set > aside.total, .rowed > section:not(.whole) > div { background: var(--card); border-radius: 8px; box-shadow: var(--near); }
+  .rowed > section { border: 0; padding: 12px 0; } .rowed > section:not(.whole) > div { padding: 20px; }
+  .node { background: var(--card); border-radius: 4px; box-shadow: var(--near); } .node:not(.cloud, .fold):hover { background: var(--card); box-shadow: 0 0 0 1px var(--ink); }
+  .box blockquote:not(.prompt), .box pre.raw { background: var(--panel); }
+  .kinds button { border-radius: 4px; background: var(--card); box-shadow: inset 0 0 0 1px var(--stroke); font-family: var(--sans); } .kinds button:hover { background: light-dark(#f5f5f5, #3d3d3d); } .kinds button[aria-pressed="true"] { background: light-dark(#ebf3fc, #082338); color: light-dark(#0f548c, #96c6fa); box-shadow: inset 0 0 0 1px light-dark(#0f6cbd, #479ef5); }
+  .causes { border-radius: 8px; }
+  .scrub::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--go) var(--at), var(--foot) 0); }
+  .scrub::-webkit-slider-thumb { width: 20px; height: 20px; margin-top: -8px; background: var(--go); border: 4px solid var(--card); box-shadow: 0 0 0 1px var(--stroke); } .scrub:hover::-webkit-slider-thumb { border-width: 3px; }
+  .scrub::-moz-range-track { height: 4px; background: var(--foot); } .scrub::-moz-range-progress { height: 4px; background: var(--go); } .scrub::-moz-range-thumb { background: var(--go); border-color: var(--card); box-shadow: 0 0 0 1px var(--stroke); }
+  dialog { background: light-dark(#fff, #292929); box-shadow: 0 0 8px light-dark(#0000001f, #0000003d), 0 32px 64px light-dark(#0000003d, #00000080); } dialog::backdrop { background: #0006; }
+  .palette { border-radius: 8px; } .palette input { font-size: 16px; } .palette input:focus { box-shadow: inset 0 -2px 0 var(--go); } .drawer { border-radius: 8px 0 0 8px; }
+}
+@media (max-width: 860px) {
+  @scope ([data-look="fluent"]) to ([data-look]) { .drawer { border-radius: 0; } .app::before { inset: 0; border-radius: 0; box-shadow: none; } .foot a { width: 32px; height: 32px; background: var(--card); box-shadow: inset 0 0 0 1px var(--stroke); border-radius: 4px; } .jump, .refresh .btn { margin: 0; } nav[aria-label="Pages"] a[aria-current]::before { inset: auto 10px 0; width: auto; height: 3px; } }
+}
+@media (prefers-reduced-transparency: reduce) {
+  @scope ([data-look="fluent"]) to ([data-look]) { .options { background: var(--card); backdrop-filter: none; } }
+}
