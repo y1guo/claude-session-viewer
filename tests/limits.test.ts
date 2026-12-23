@@ -66,6 +66,18 @@ describe("costOf", () => {
     expect(costOf(usage({ model: "claude-fable-5-1-20260801", cacheRead: M }), defaultConfig)).toBeCloseTo(0.25, 5);
   });
 
+  it("prices a newer version on its own, never at an older one's rate", () => {
+    expect(costOf(usage({ model: "claude-opus-5-6", inputTokens: M, cacheRead: M, outputTokens: M }), defaultConfig)).toBeCloseTo(24.2, 5);
+    expect(costOf(usage({ model: "claude-opus-5-6[1m]", outputTokens: M }), defaultConfig)).toBeCloseTo(20, 5);
+    expect(costOf(usage({ model: "claude-opus-5-9", inputTokens: M }), defaultConfig)).toBeNull();
+  });
+
+  it("prices a long prompt by its whole length, cached or not", () => {
+    const haiku = { model: "claude-haiku-5-5", outputTokens: M };
+    expect(costOf(usage({ ...haiku, cacheRead: 100_000 }), defaultConfig)).toBeCloseTo(0.501, 5);
+    expect(costOf(usage({ ...haiku, cacheRead: 100_001 }), defaultConfig)).toBeCloseTo(2.505, 5);
+  });
+
   it("applies fast-mode rates only where the model has them", () => {
     expect(costOf(usage({ speed: "fast", inputTokens: M, outputTokens: M }), defaultConfig)).toBeCloseTo(60, 5);
     // Cache multipliers stack on the fast input price.
