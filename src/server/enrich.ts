@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { pluck, runCommand } from "./command.js";
 import type { Config, EnricherConfig } from "./config.js";
 import type { DB } from "./db.js";
 
@@ -35,26 +35,6 @@ interface Candidate {
   key: string;
   groups: Record<string, string>;
   enricher: EnricherConfig;
-}
-
-function pluck(value: unknown, path: string): string | null {
-  let current: unknown = value;
-  for (const segment of path.split(".")) {
-    if (current === null || typeof current !== "object") return null;
-    current = (current as Record<string, unknown>)[segment];
-  }
-  return typeof current === "string" && current.trim() ? current.trim() : null;
-}
-
-function runCommand(argv: string[], timeoutMs: number): Promise<string | null> {
-  return new Promise((resolve) => {
-    const [command, ...args] = argv;
-    if (!command) return resolve(null);
-    execFile(command, args, { timeout: timeoutMs, maxBuffer: 4 << 20 }, (err, stdout) => {
-      if (err) return resolve(null);
-      resolve(stdout);
-    });
-  });
 }
 
 function candidatesFor(db: DB, cfg: Config): Candidate[] {
@@ -129,11 +109,11 @@ export async function enrichTitles(db: DB, cfg: Config, limit = 200): Promise<nu
         const argv = item.enricher.command.map((part) =>
           part.replace(/\{(\w+)\}/g, (whole, name: string) => item.groups[name] ?? item.key ?? whole),
         );
-        const stdout = await runCommand(argv, item.enricher.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+        const result = await runCommand(argv, { timeoutMs: item.enricher.timeoutMs ?? DEFAULT_TIMEOUT_MS });
         title = null;
-        if (stdout) {
+        if ("stdout" in result) {
           try {
-            const json: unknown = JSON.parse(stdout);
+            const json: unknown = JSON.parse(result.stdout);
             const base = pluck(json, item.enricher.titleFrom);
             const prefix = item.enricher.prefixFrom ? pluck(json, item.enricher.prefixFrom) : null;
             title = base ? (prefix ? `${prefix} · ${base}` : base) : null;
