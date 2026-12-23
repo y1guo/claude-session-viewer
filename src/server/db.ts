@@ -8,7 +8,7 @@ import { costOf } from "./pricing.js";
 export type DB = Database.Database;
 
 /** Bumping this drops and rebuilds the index — a full rebuild costs ~15s, so migrations aren't worth writing. */
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 
 const SCHEMA = `
 CREATE TABLE file (
@@ -73,7 +73,14 @@ CREATE TABLE session (
   cc_version       TEXT,
   entrypoint       TEXT,
   ai_title         TEXT,
+  custom_title     TEXT,
   first_prompt     TEXT,
+  intro_prompt     TEXT,
+  -- Recorded links only (design §12); a session with neither has no known origin.
+  parent_session_id TEXT,
+  coordinator_id   TEXT,
+  project_id       TEXT,
+  project_name     TEXT,
   pr_repository    TEXT,
   pr_number        INTEGER,
   enriched_title   TEXT,
@@ -106,6 +113,7 @@ CREATE TABLE session (
 );
 CREATE INDEX session_last ON session(last_activity_at DESC);
 CREATE INDEX session_group ON session(project_group);
+CREATE INDEX session_parent ON session(parent_session_id);
 
 CREATE TABLE agent (
   agent_id         TEXT PRIMARY KEY,
@@ -139,6 +147,7 @@ export function openDb(path: string): DB {
 
   const version = (db.pragma("user_version", { simple: true }) as number) ?? 0;
   if (version !== SCHEMA_VERSION) {
+    carryEnrichment(db);
     for (const t of ["file", "request", "api_error", "session", "agent", "meta", "boilerplate"]) {
       db.exec(`DROP TABLE IF EXISTS ${t}`);
     }
@@ -146,6 +155,29 @@ export function openDb(path: string): DB {
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
   }
   return db;
+}
+
+/**
+ * Enriched titles come from an external service, not from the transcripts, so a rebuild must
+ * not discard them. They wait in their own table until the index has its sessions back.
+ */
+function carryEnrichment(db: DB): void {
+  const columns = (db.pragma("table_info(session)") as { name: string }[]).map((c) => c.name);
+  if (!["enriched_title", "enrich_key", "enrich_attempted_at"].every((c) => columns.includes(c))) return;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS carried_enrichment (session_id TEXT PRIMARY KEY, title TEXT, key TEXT, attempted_at INTEGER);
+    INSERT OR REPLACE INTO carried_enrichment
+      SELECT session_id, enriched_title, enrich_key, enrich_attempted_at FROM session WHERE enrich_attempted_at IS NOT NULL;
+  `);
+}
+
+export function restoreEnrichment(db: DB): void {
+  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'carried_enrichment'").get()) return;
+  db.exec(`
+    UPDATE session SET enriched_title = c.title, enrich_key = c.key, enrich_attempted_at = c.attempted_at
+      FROM carried_enrichment c WHERE c.session_id = session.session_id AND session.enrich_attempted_at IS NULL;
+    DROP TABLE carried_enrichment;
+  `);
 }
 
 export interface FileState {
@@ -312,7 +344,7 @@ export function recomputeSession(db: DB, sessionId: string): void {
   // separate transcripts entirely. SUM over only-null costs stays null: unpriced, not free.
   //
   // The `ts > 0` filter must match stats.ts and the per-agent breakdown in routes.ts, which
-  // exclude untimestamped rows: if they diverge, the table, the Overview and the detail
+  // exclude untimestamped rows: if they diverge, the table, Insights and the detail
   // panel disagree about the same sessions.
   const cost = db.prepare(`
     SELECT SUM(CASE WHEN agent_id IS NULL THEN cost_usd END) AS own, SUM(cost_usd) AS rollup

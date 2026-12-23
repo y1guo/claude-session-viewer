@@ -2,7 +2,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readLiveSessions, statusFor, type LiveSession } from "../src/server/live.js";
+import { readLiveSessions, sameStart, statusFor, type LiveSession } from "../src/server/live.js";
 
 const env = process.env;
 let root: string;
@@ -46,6 +46,15 @@ describe("readLiveSessions", () => {
     // so the record must not resurrect a dead session.
     writeRecord(process.pid, { sessionId: "recycled-1", status: "busy", procStart: "Thu Jan  1 00:00:00 1970" });
     expect(readLiveSessions().has("recycled-1")).toBe(false);
+  });
+
+  it("accepts a start time recorded in local time or in UTC, and no other", () => {
+    const at = new Date(2026, 11, 23, 1, 0, 50);
+    const local = at.toString().replace(/^(\w+ \w+ \d+) (\d+) ([\d:]+).*/, "$1 $3 $2");
+    const utc = at.toUTCString().replace(/^(\w+), (\d+) (\w+) (\d+) ([\d:]+).*/, "$1 $3 $2 $5 $4");
+    expect(sameStart(local, local)).toBe(true);
+    expect(sameStart(utc, local)).toBe(true);
+    expect(sameStart("Wed Dec 23 01:00:51 2026", local)).toBe(false);
   });
 
   it("ignores malformed files rather than failing", () => {

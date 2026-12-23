@@ -41,7 +41,15 @@ export function usd(n: number | null | undefined): string {
   if (n === null || n === undefined) return "—";
   if (n === 0) return "$0";
   if (n < 0.01) return "<$0.01";
-  if (n >= 1000) return `$${Math.round(n).toLocaleString()}`;
-  if (n >= 10) return `$${n.toFixed(1)}`;
+  if (n >= 100) return `$${Math.round(n).toLocaleString()}`;
   return `$${n.toFixed(2)}`;
+}
+
+export function clock(ts: number | null): string {
+  if (!ts) return "—";
+  return new Date(ts).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n.toLocaleString()} ${n === 1 ? one : many}`;
 }

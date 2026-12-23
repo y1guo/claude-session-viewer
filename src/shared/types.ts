@@ -11,6 +11,12 @@ export interface SessionRow {
   ccVersion: string | null;
   entrypoint: string | null;
   title: string | null;
+  /** The session whose command started this one. Null means none was recorded, not "none". */
+  parentId: string | null;
+  /** The claude.ai project this session is a thread of. */
+  project: { id: string; name: string } | null;
+  /** The project coordinator that started it: a cloud session with no transcript here. */
+  coordinatorId: string | null;
   startedAt: number | null;
   lastActivityAt: number | null;
   userTurns: number;
@@ -82,16 +88,19 @@ export interface SessionDetailResponse {
   agents: AgentRow[];
   /** `context_limit` is the window of the model that made that request (design §5). */
   series: { ts: number; context_tokens: number; output_tokens: number; model: string | null; context_limit: number }[];
-  /** Errors Claude Code showed in place of a response; not API calls. `agent` is null for the main agent. */
-  /** `agentId` is null for the main agent. */
+  /** Errors Claude Code showed in place of a response; not API calls. `agentId` is null for the main agent. */
   errors: { ts: number; text: string; agentId: string | null }[];
   contextLimit: number;
+  /** The session that started this one, and the ones it started (design §12). */
+  parent: SessionRow | null;
+  children: SessionRow[];
 }
 
 export interface SessionsResponse {
   sessions: SessionRow[];
+  /** Parents of the rows above that the filters left out, so every child has a place. */
+  ancestors: SessionRow[];
   total: number;
-  groups: string[];
 }
 
 export interface IndexStatus {
@@ -123,6 +132,33 @@ export interface TimelineSession {
   costUsd: number | null;
   live: LiveStatus;
   agents: TimelineAgent[];
+}
+
+export interface LineageAgent {
+  agentId: string;
+  parentAgentId: string | null;
+  agentType: string | null;
+  description: string | null;
+  startedAt: number | null;
+  lastActivityAt: number | null;
+  apiCalls: number;
+  costUsd: number | null;
+}
+
+export interface LineageSession extends SessionRow {
+  agents: LineageAgent[];
+}
+
+/** Every session with at least one recorded link, with its parents and descendants. */
+export interface LineageResponse {
+  sessions: LineageSession[];
+  /** Sessions in range that recorded no link of any kind. */
+  unlinked: number;
+}
+
+export interface UiConfig {
+  showCost: boolean;
+  groupCounts: { group: string; sessions: number }[];
 }
 
 export interface TimelineResponse {

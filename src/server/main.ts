@@ -56,11 +56,16 @@ function broadcast(event: string, data: unknown): void {
 runEnrichment();
 setInterval(runEnrichment, ENRICH_MS).unref();
 
+// A session that opens, closes or goes idle need not write to its transcript.
+let liveSignature = "";
 setInterval(() => {
   try {
-    const ids = [...readLiveSessions().keys()];
-    const r = indexSessions(db, ids, loadConfig());
-    if (r.parsed > 0) broadcast("reindexed", { scope: "live", parsed: r.parsed, ms: r.ms });
+    const live = readLiveSessions();
+    const signature = [...live.values()].map((s) => `${s.sessionId}:${s.status}`).sort().join();
+    const changed = signature !== liveSignature;
+    liveSignature = signature;
+    const r = indexSessions(db, [...live.keys()], loadConfig());
+    if (changed || r.parsed > 0) broadcast("reindexed", { scope: "live", parsed: r.parsed, ms: r.ms });
   } catch (err) {
     console.error("live index failed:", err);
   }

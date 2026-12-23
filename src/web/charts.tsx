@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 
 /**
  * Hand-rolled SVG chart primitives.
@@ -217,8 +217,8 @@ export function Heatmap({ cells }: { cells: { day: number; hour: number; apiCall
     <>
       <div className="heat">
         {DAYS.map((day, d) => (
-          <>
-            <span className="heat-axis" key={`label-${day}`}>
+          <Fragment key={day}>
+            <span className="heat-axis">
               {day}
             </span>
             {Array.from({ length: 24 }, (_, h) => {
@@ -241,7 +241,7 @@ export function Heatmap({ cells }: { cells: { day: number; hour: number; apiCall
                 />
               );
             })}
-          </>
+          </Fragment>
         ))}
       </div>
       <div className="heat-hours">

@@ -66,7 +66,7 @@ not require it."* Consequences, all of which are easy to violate by accident:
   patterns, extraction regexes, group rules, enrichers.
 - **Zero-config must be usable.** Someone who installs this and runs it with no config
   file gets sensible group labels (auto-derived from the nearest `.git` root — see
-  `design.md` §4.3) and a sensible title for every session (ladder rungs 1, 4, 5, 6 in
+  `design.md` §4.3) and a sensible title for every session (every ladder rung but 2 in
   §5 need no config).
 - **Optional tools stay optional.** A missing binary, a timeout, or a non-zero exit is a
   skipped enrichment, never an error, never a blocked index, never a failed page load.
@@ -201,11 +201,10 @@ indexer, run `npm test` — these are the cases that matter:
   dies). Polling replaced it. Don't reintroduce a recursive watcher.
 - **The context limit is per session, from config.** Hardcoding 200k in the UI made every
   percentage wrong for anyone running a long-context model.
-- **A `SCHEMA_VERSION` bump silently destroys enrichment.** Observed 2026-09-15: a restart
-  onto version 7 dropped every table, taking all 2,630 `enriched_title` values with it.
-  They refetch from an external CLI at 200 per 2 min, so titles are degraded for ~25 min
-  after any schema change. Enriched titles come from a service, not from the transcripts;
-  a transcript-schema rebuild must stop discarding them (`design.md` §10.8).
+- **Enriched titles must survive a schema rebuild.** They come from a slow external service,
+  not the transcripts, so `db.ts` carries them over (`carryEnrichment` / `restoreEnrichment`).
+- **`procStart` has no time zone.** Claude Code moved from local time to UTC, and an exact
+  string match then reported every open session as closed.
 
 ## Hard constraints
 

@@ -148,4 +148,24 @@ describe("parseFile", () => {
     const delta = parseFile(path, 0, null, 300);
     expect(delta.requests).toHaveLength(2);
   });
+
+  it("records which session, coordinator and project a transcript came from", () => {
+    const user = (content: string, extra: Record<string, unknown>) => ({
+      type: "user", timestamp: "2026-09-01T10:00:00.000Z", sessionId: "s1", message: { content }, ...extra,
+    });
+    const path = tmpFile("origin.jsonl", [
+      { type: "derived-from", sessionId: "s1", sessions: [{ type: "launch", id: "parent-1", via: "subprocess" }] },
+      { type: "attachment", attachment: { type: "prompt_snapshot", systemPrompt: ["Intro", '## Where\n\nProject: "Site redesign" (id: `chan_01x`)\n'] } },
+      user('<relay from="coordinator" session="session_01A" reason="spawn"><note>Take this</note></relay>', { isMeta: true, promptSource: "system" }),
+      user("Redesign the site", { promptSource: "sdk" }),
+      { type: "custom-title", sessionId: "s1", customTitle: "Redesign" },
+    ]);
+    const d = parseFile(path, 0, null, 300);
+    expect(d).toMatchObject({
+      parentSessionId: "parent-1", coordinatorId: "session_01A", customTitle: "Redesign",
+      firstPrompt: "Redesign the site", project: { id: "chan_01x", name: "Site redesign" },
+    });
+    expect(d.introPrompt).toContain("Take this");
+  });
+
 });

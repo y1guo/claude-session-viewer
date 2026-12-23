@@ -75,22 +75,27 @@ Logs go to `~/Library/Logs/claude-session-viewer/`. They only carry lifecycle li
 
 ## What it shows
 
-Three tabs, three altitudes on the same index:
+Four views on the same index:
 
-- **Activity** — a timeline of every session in the range, grouped by project, with
+- **Map** — which session started which, drawn left to right: project, session, the
+  sessions it launched, and its subagents. Only links Claude Code recorded are drawn.
+- **Timeline** — every session in the range, grouped by folder, with
   subagents drawn on a rail beneath their parent. Concurrent sessions stack, so you can
   see at a glance how much was running at once. Click any bar for the detail panel.
-- **Overview** — estimated cost, KPI tiles, tokens over time, a day×hour activity heatmap,
-  the distribution of peak context, and by-project / by-model breakdowns. Range presets,
-  an hour/day/week/month bucket selector, and a project filter scope every panel.
-- **Sessions** — the detailed table below.
+- **Insights** — estimated cost, KPI tiles, tokens over time, a day×hour activity heatmap,
+  the distribution of peak context, and by-folder / by-model breakdowns. Range presets,
+  an hour/day/week/month bucket selector, and a folder filter scope every panel.
+- **Sessions** — the list described below.
+
+Press `⌘K` or `/` to jump to a session or folder. The view, range, folder, filter, sort
+and open session are in the URL, so a link or a reload brings them back.
 
 ### Sessions
 
-- **Table** — status dot, title, project group, start / last activity, active time, user
-  turns, API calls, peak context (with a % bar), output tokens, estimated cost, subagent
-  count. Sortable on every numeric column, filterable by group, time range, and free text.
-- **Detail panel** — own vs. with-subagents totals (calls and cost); spend by model, split
+- **List** — grouped by day with open sessions first. Sessions launched by another session
+  sit under it, and repeats with the same name fold into one row. Shows active time, peak
+  context, estimated cost and last activity; filter by folder, time range and free text.
+- **Detail panel** — where the session came from and what it started; own vs. with-subagents totals (calls and cost); spend by model, split
   main vs. subagents; a per-request context-growth plot that makes context bloat visible
   (hover for each request's context, change, output and model), with red ticks where Claude
   Code showed an API error such as a session limit or expired login; and a table of the main
@@ -113,8 +118,8 @@ These are easy to get subtly wrong, so they are pinned (see `docs/design.md` §5
   percentage is measured against the window of the model that produced that peak — not
   whichever model happens to be listed first.
 - **Token spend** — kept and served as four separate series (input, cache-read,
-  cache-creation, output), never summed into one number; they differ ~10× in cost. The
-  table shows output today; the other three are in the API awaiting the stats panels.
+  cache-creation, output), never summed into one number; they differ ~10× in cost. Insights
+  charts all four.
 - **User turns** — `user` records that carry a `promptSource` (`typed`, `slash`, or
   `sdk`). Records without one are tool results.
 - **Active time** — the sum of gaps between records shorter than `activeGapSeconds`
@@ -156,8 +161,8 @@ With no configuration, a session is grouped by the deepest meaningful segment of
 so a repo lands in the same group whether it was a permanent checkout or a throwaway
 agent workspace.
 
-Titles come from the first available of: an enricher result, the session's own generated
-title, the first prompt, a linked PR, the working directory, the session id. Prompt lines
+Titles come from the first available of: the name you gave the session, an enricher result,
+the session's own generated title, the first prompt (unwrapped if another agent relayed it), a linked PR, the working directory, the session id. Prompt lines
 that open *many different sessions* are detected as boilerplate and skipped
 automatically, which keeps fleets of automated sessions from all sharing one useless
 title. That detection is learned from your data — nothing about any particular tool is
@@ -211,8 +216,8 @@ cached per id.
 
 ## Status
 
-Milestones 1-4 are working: the indexer and Sessions table, live status, the Activity
-timeline, and the Overview dashboard with cost estimation. See `docs/design.md` §8 for
+Milestones 1-4 are working: the indexer and Sessions table, live status, the Map,
+the Timeline, and Insights with cost estimation. See `docs/design.md` §8 for
 what remains.
 
 ## Docs

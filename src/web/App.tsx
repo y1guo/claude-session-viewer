@@ -1,313 +1,134 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { IndexStatus, LiveStatus, SessionRow } from "../shared/types.js";
-import { fetchSessions, fetchStatus, subscribe, type SessionQuery } from "./api.js";
-import { absolute, duration, relative, tokens, usd } from "./format.js";
-import Activity from "./Activity.js";
+import { useEffect, useMemo, useState } from "react";
+import type { UiConfig } from "../shared/types.js";
+import { fetchConfig, fetchSessions, fetchStatus, useIndexTick, useLoad } from "./api.js";
 import { Detail } from "./Detail.js";
-import Overview from "./Overview.js";
+import { relative } from "./format.js";
+import Insights from "./views/Insights.js";
+import MapView from "./views/MapView.js";
+import Palette from "./Palette.js";
+import Sessions from "./views/Sessions.js";
+import Timeline from "./views/Timeline.js";
+import { isOpen } from "./tree.js";
+import { Icon } from "./ui.js";
+import { follow, toUrl, useUrl, VIEW_LABEL, VIEWS, type UrlState } from "./url.js";
 
-const PRESETS = [
-  { label: "24h", ms: 24 * 3600_000 },
-  { label: "7d", ms: 7 * 24 * 3600_000 },
-  { label: "30d", ms: 30 * 24 * 3600_000 },
-  { label: "All", ms: null },
-] as const;
+const NO_CONFIG: UiConfig = { showCost: true, groupCounts: [] };
+const FOLDERS_SHOWN = 10;
 
-const COLUMNS = [
-  { key: "title", label: "Session", sortable: false },
-  { key: "group", label: "Project", sortable: true },
-  { key: "started", label: "Started", sortable: true },
-  { key: "lastActivity", label: "Last activity", sortable: true },
-  { key: "active", label: "Active", sortable: true },
-  { key: "turns", label: "Turns", sortable: true },
-  { key: "calls", label: "Calls", sortable: true },
-  { key: "peak", label: "Peak context", sortable: true },
-  { key: "output", label: "Output", sortable: true },
-  { key: "cost", label: "Est. cost", sortable: true },
-  { key: "agents", label: "Agents", sortable: true },
-] as const;
+const THEMES = ["system", "light", "dark"] as const;
+type Theme = (typeof THEMES)[number];
 
-const PAGE = 300;
-const NUMERIC = new Set(["turns", "calls", "peak", "output", "active", "agents", "cost"]);
-
-const STATUS_LABEL: Record<LiveStatus, string> = {
-  busy: "Busy — working right now",
-  idle: "Idle — open, waiting for you",
-  running: "Running (SDK session)",
-  recent: "Recent — wrote in the last 5 min",
-  ended: "Ended",
-};
-
-function StatusDot({ status }: { status: LiveStatus }): JSX.Element {
-  return <span className={`dot dot-${status}`} title={STATUS_LABEL[status]} aria-label={STATUS_LABEL[status]} />;
-}
-
-function ContextBar({ peak, limit }: { peak: number; limit: number }): JSX.Element {
-  const pct = Math.min(100, Math.round((peak / limit) * 100));
-  return (
-    <div className="ctx">
-      <div className="ctx-bar" aria-hidden>
-        <div className={`ctx-fill ${pct >= 80 ? "hot" : pct >= 50 ? "warm" : ""}`} style={{ width: `${pct}%` }} />
-      </div>
-      <span className="ctx-label">
-        {tokens(peak)} <span className="muted">{pct}%</span>
-      </span>
-    </div>
-  );
-}
-
-function SessionsView({ showCost }: { showCost: boolean }): JSX.Element {
-  const [rows, setRows] = useState<SessionRow[]>([]);
-  const [total, setTotal] = useState(0);
-  const [groups, setGroups] = useState<string[]>([]);
-  const [status, setStatus] = useState<IndexStatus | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-
-  const [preset, setPreset] = useState<(typeof PRESETS)[number]["label"]>("7d");
-  const [group, setGroup] = useState("");
-  const [search, setSearch] = useState("");
-  const [sort, setSort] = useState("lastActivity");
-  const [dir, setDir] = useState<"asc" | "desc">("desc");
-
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+function useTheme(): [Theme, (t: Theme) => void] {
+  const [theme, setTheme] = useState<Theme>(() => THEMES.find((t) => t === localStorage.getItem("theme")) ?? "system");
   useEffect(() => {
-    const timer = window.setTimeout(() => setDebouncedSearch(search), 200);
-    return () => window.clearTimeout(timer);
-  }, [search]);
-
-  // Narrowing the result set should start from the top again.
-  const [limit, setLimit] = useState(PAGE);
-  useEffect(() => setLimit(PAGE), [preset, group, debouncedSearch]);
-
-  const query = useMemo<SessionQuery>(() => {
-    const ms = PRESETS.find((p) => p.label === preset)?.ms ?? null;
-    return {
-      from: ms ? Date.now() - ms : null,
-      group: group || null,
-      q: debouncedSearch || null,
-      sort,
-      dir,
-      limit,
-    };
-  }, [preset, group, debouncedSearch, sort, dir, limit]);
-
-  // Responses can land out of order (debounced search, SSE-triggered reloads); only the
-  // newest request may write to state.
-  const latest = useRef(0);
-  const load = useCallback(() => {
-    const id = ++latest.current;
-    fetchSessions(query)
-      .then((r) => {
-        if (id !== latest.current) return;
-        setRows(r.sessions);
-        setTotal(r.total);
-        setGroups(r.groups);
-      })
-      .catch((e: unknown) => console.error(e))
-      .finally(() => {
-        if (id === latest.current) setLoading(false);
-      });
-    fetchStatus().then(setStatus).catch(() => undefined);
-  }, [query]);
-
-  useEffect(load, [load]);
-
-  // One long-lived SSE connection: keying the subscription on `load` would tear down and
-  // reopen the stream on every sort click and keystroke.
-  const loadRef = useRef(load);
-  loadRef.current = load;
-  useEffect(() => subscribe(() => loadRef.current()), []);
-
-  const liveCount = rows.filter((r) => r.live === "busy" || r.live === "idle" || r.live === "running").length;
-
-  // Only the statuses present in the current result set, so the key stays short.
-  const presentStatuses = (["busy", "idle", "running", "recent", "ended"] as const).filter((k) =>
-    rows.some((r) => r.live === k),
-  );
-
-  // Hiding cost must also drop it as a sort key, or the table sorts by an invisible column.
-  const columns = COLUMNS.filter((c) => c.key !== "cost" || showCost);
-  useEffect(() => {
-    if (!showCost && sort === "cost") setSort("lastActivity");
-  }, [showCost, sort]);
-
-  const toggleSort = (key: string): void => {
-    if (sort === key) setDir(dir === "desc" ? "asc" : "desc");
-    else {
-      setSort(key);
-      setDir("desc");
-    }
-  };
-
-  return (
-    <>
-      <header>
-        <div className="toolbar">
-          <div className="presets" role="group" aria-label="Time range">
-            {PRESETS.map((p) => (
-              <button key={p.label} className={preset === p.label ? "active" : ""} onClick={() => setPreset(p.label)}>
-                {p.label}
-              </button>
-            ))}
-          </div>
-          <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Project group">
-            <option value="">All projects ({groups.length})</option>
-            {groups.map((g) => (
-              <option key={g} value={g}>
-                {g}
-              </option>
-            ))}
-          </select>
-          <input
-            type="search"
-            placeholder="Search cwd, title, prompt…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </div>
-        <p className="muted small">
-          {loading ? "Loading…" : `${rows.length} of ${total} sessions`}
-          {liveCount > 0 && ` · ${liveCount} live`}
-          {status && ` · ${status.requests.toLocaleString()} API calls indexed · last pass ${status.lastPassMs}ms`}
-        </p>
-        {presentStatuses.length > 0 && (
-          <p className="muted small caveat">
-            <span className="status-key">
-              {presentStatuses.map((k) => (
-                <span key={k}>
-                  <StatusDot status={k} /> {STATUS_LABEL[k]}
-                </span>
-              ))}
-            </span>
-          </p>
-        )}
-        {showCost && (
-          <p className="muted small caveat">
-            Est. cost includes each session's subagents and is priced at Anthropic API list
-            rates — a yardstick for comparing sessions, not a subscription bill.
-          </p>
-        )}
-      </header>
-
-      <div className="table-scroll">
-      <table className="sessions">
-        <thead>
-          <tr>
-            <th className="dot-col" />
-            {columns.map((c) => (
-              <th
-                key={c.key}
-                className={`${c.sortable ? "sortable" : ""} ${NUMERIC.has(c.key) ? "num" : ""}`}
-                onClick={c.sortable ? () => toggleSort(c.key) : undefined}
-              >
-                {c.label}
-                {sort === c.key && <span className="caret">{dir === "desc" ? " ▾" : " ▴"}</span>}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr
-              key={r.sessionId}
-              onClick={() => setSelected(r.sessionId)}
-              className={selected === r.sessionId ? "selected" : ""}
-            >
-              <td className="dot-col">
-                <StatusDot status={r.live} />
-              </td>
-              <td className="title-cell">
-                <span className="title" title={r.title ?? undefined}>
-                  {r.title}
-                </span>
-                {r.liveName && <span className="badge">{r.liveName}</span>}
-              </td>
-              <td>
-                <span className="group" title={r.cwd ?? r.projectGroup}>
-                  {r.projectGroup}
-                </span>
-              </td>
-              <td className="muted">{absolute(r.startedAt)}</td>
-              <td>{relative(r.lastActivityAt)}</td>
-              <td className="num">{duration(r.activeSeconds)}</td>
-              <td className="num">{r.userTurns}</td>
-              <td className="num">{r.apiCalls}</td>
-              <td>
-                <ContextBar peak={r.peakContext} limit={r.contextLimit} />
-              </td>
-              <td className="num">{tokens(r.outputTokens)}</td>
-              {showCost && (
-                <td
-                  className="num"
-                  title={
-                    r.rollup.agentCount > 0
-                      ? `own ${usd(r.costUsd)} · with subagents ${usd(r.rollup.costUsd)}`
-                      : undefined
-                  }
-                >
-                  {usd(r.rollup.costUsd)}
-                </td>
-              )}
-              <td className="num">{r.rollup.agentCount || ""}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      </div>
-
-      {rows.length === 0 && !loading && <p className="pad muted">No sessions match these filters.</p>}
-      {rows.length < total && (
-        <button className="more" onClick={() => setLimit((n) => n + PAGE)}>
-          Load {Math.min(PAGE, total - rows.length)} more ({total - rows.length} remaining)
-        </button>
-      )}
-      {selected && <Detail id={selected} showCost={showCost} onClose={() => setSelected(null)} />}
-    </>
-  );
+    document.documentElement.style.colorScheme = theme === "system" ? "light dark" : theme;
+    localStorage.setItem("theme", theme);
+  }, [theme]);
+  return [theme, setTheme];
 }
 
-interface UiConfig {
-  showCost: boolean;
-  groups: string[];
-}
-
-const VIEWS = [
-  { key: "sessions", label: "Sessions" },
-  { key: "activity", label: "Activity" },
-  { key: "overview", label: "Overview" },
-] as const;
-
-export default function App(): JSX.Element {
-  const [view, setView] = useState<(typeof VIEWS)[number]["key"]>("sessions");
-  const [config, setConfig] = useState<UiConfig>({ showCost: true, groups: [] });
-
-  useEffect(() => {
-    fetch("/api/config")
-      .then((r) => r.json() as Promise<UiConfig>)
-      .then(setConfig)
-      .catch(() => undefined);
-  }, []);
-
+function Sidebar({ url, config, openCount, tick, onJump }: { url: UrlState; config: UiConfig; openCount: number; tick: number; onJump: () => void }): JSX.Element {
+  const [all, setAll] = useState(false);
+  const [theme, setTheme] = useTheme();
+  const status = useLoad("status", fetchStatus, tick);
+  const shown = all ? config.groupCounts : config.groupCounts.slice(0, FOLDERS_SHOWN);
+  // The folder being filtered on stays visible even when it is far down the list.
+  const chosen = config.groupCounts.find((g) => g.group === url.group);
+  const folders = chosen && !shown.includes(chosen) ? [...shown, chosen] : shown;
+  const link = (patch: Partial<UrlState>) => ({
+    href: toUrl({ ...url, ...patch }),
+    onClick: (e: React.MouseEvent): void => follow(e, patch),
+  });
   return (
-    <div className="app">
-      <h1>Claude sessions</h1>
-      <div className="tabs" role="tablist">
-        {VIEWS.map((v) => (
-          <button
-            key={v.key}
-            role="tab"
-            aria-selected={view === v.key}
-            className={view === v.key ? "active" : ""}
-            onClick={() => setView(v.key)}
-          >
-            {v.label}
-          </button>
+    <nav className="sidebar" aria-label="Main">
+      <div className="brand">Session Viewer</div>
+      <button className="jump" onClick={onJump}>
+        <Icon name="search" size={14} />
+        <span>Jump to</span>
+        <kbd>{/Mac/.test(navigator.userAgent) ? "⌘K" : "Ctrl K"}</kbd>
+      </button>
+      <div className="nav">
+        {VIEWS.map((view) => (
+          <a key={view} {...link({ view })} aria-current={url.view === view ? "page" : undefined}>
+            <Icon name={view} />
+            <span>{VIEW_LABEL[view]}</span>
+            {view === "sessions" && openCount > 0 && <span className="open-count" title={`${openCount} open now`}>{openCount}</span>}
+          </a>
         ))}
       </div>
-      {view === "sessions" && <SessionsView showCost={config.showCost} />}
-      {view === "activity" && <Activity groups={config.groups} showCost={config.showCost} />}
-      {view === "overview" && <Overview groups={config.groups} showCost={config.showCost} />}
+      <div className="nav folders">
+        <h2>Folders</h2>
+        <a {...link({ group: "" })} aria-current={!url.group || undefined}>
+          <span>All folders</span>
+        </a>
+        {folders.map((g) => (
+          <a key={g.group} {...link({ group: g.group })} aria-current={url.group === g.group || undefined} title={g.group}>
+            <span>{g.group}</span>
+            <small>{g.sessions}</small>
+          </a>
+        ))}
+        {config.groupCounts.length > FOLDERS_SHOWN && (
+          <button className="link" onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `Show all ${config.groupCounts.length}`}
+          </button>
+        )}
+      </div>
+      <footer>
+        <label className="field">
+          <span>Theme</span>
+          <select value={theme} onChange={(e) => setTheme(e.target.value as Theme)}>
+            {THEMES.map((t) => (
+              <option key={t} value={t}>{t[0]!.toUpperCase() + t.slice(1)}</option>
+            ))}
+          </select>
+        </label>
+        {status.error ? (
+          <p className="down">Viewer not responding</p>
+        ) : (
+          status.data && <p title={`${status.data.requests.toLocaleString()} API calls in ${status.data.indexedFiles.toLocaleString()} transcripts`}>Index updated {relative(status.data.lastIndexedAt)}</p>
+        )}
+      </footer>
+    </nav>
+  );
+}
+
+export default function App(): JSX.Element {
+  const url = useUrl();
+  const tick = useIndexTick();
+  const loadedConfig = useLoad("config", fetchConfig, tick);
+  const config = loadedConfig.data ?? NO_CONFIG;
+  const live = useLoad("open", () => fetchSessions({ live: 1 }), tick).data;
+  const open = useMemo(() => live?.sessions.filter(isOpen) ?? [], [live]);
+  const [jumping, setJumping] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const typing = e.target instanceof HTMLElement && e.target.closest("input, select, textarea");
+      if ((e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) || (e.key === "/" && !typing)) {
+        e.preventDefault();
+        setJumping(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  useEffect(() => {
+    document.title = `${url.group ? `${url.group} · ` : ""}${VIEW_LABEL[url.view]} · Session Viewer`;
+  }, [url.view, url.group]);
+
+  const props = { url, showCost: config.showCost, tick };
+  return (
+    <div className="app">
+      <Sidebar url={url} config={config} openCount={open.length} tick={tick} onJump={() => setJumping(true)} />
+      <main>
+        {url.view === "sessions" && <Sessions {...props} open={open} />}
+        {url.view === "map" && <MapView {...props} />}
+        {url.view === "timeline" && <Timeline {...props} />}
+        {url.view === "insights" && <Insights url={url} showCost={config.showCost} />}
+      </main>
+      {url.session && <Detail id={url.session} {...props} />}
+      {jumping && <Palette config={config} onClose={() => setJumping(false)} />}
     </div>
   );
 }

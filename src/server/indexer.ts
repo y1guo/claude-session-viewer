@@ -29,6 +29,7 @@ import {
   recomputeSession,
   repriceRequests,
   resetAccumulators,
+  restoreEnrichment,
   setMeta,
 } from "./db.js";
 
@@ -155,7 +156,13 @@ function applyTargets(
       cc_version = COALESCE(?, cc_version),
       entrypoint = COALESCE(?, entrypoint),
       ai_title = COALESCE(?, ai_title),
+      custom_title = COALESCE(?, custom_title),
       first_prompt = COALESCE(first_prompt, ?),
+      intro_prompt = COALESCE(intro_prompt, ?),
+      parent_session_id = COALESCE(parent_session_id, ?),
+      coordinator_id = COALESCE(coordinator_id, ?),
+      project_id = COALESCE(?, project_id),
+      project_name = COALESCE(?, project_name),
       pr_repository = COALESCE(?, pr_repository),
       pr_number = COALESCE(?, pr_number),
       user_turns = user_turns + ?,
@@ -212,7 +219,8 @@ function applyTargets(
       } else {
         updateSession.run(
           t.path, delta.cwd, delta.gitBranch, delta.ccVersion, delta.entrypoint,
-          delta.aiTitle, delta.firstPrompt,
+          delta.aiTitle, delta.customTitle, delta.firstPrompt, delta.introPrompt,
+          delta.parentSessionId, delta.coordinatorId, delta.project?.id ?? null, delta.project?.name ?? null,
           delta.prLink?.repository ?? null, delta.prLink?.number ?? null,
           delta.userTurns, Math.round(delta.activeSecondsDelta),
           // Bounds come from EVERY record, not just the assistant ones: a session whose
@@ -303,6 +311,7 @@ export function indexOnce(db: DB, cfg: Config = loadConfig()): IndexResult {
   const known = getFileStates(db);
   const run = db.transaction(() => applyTargets(db, cfg, targets, known, true));
   const { parsed, removed } = run();
+  restoreEnrichment(db);
   if (parsed > 0 || removed > 0) recomputeBoilerplate(db);
 
   // A database with no recorded signature was just built with the current prices, so

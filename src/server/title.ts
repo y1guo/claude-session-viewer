@@ -1,5 +1,6 @@
 import type { Config } from "./config.js";
 import { autoGroup } from "./group.js";
+import { firstSentence, headline, unwrapPrompt } from "./prompt.js";
 
 export interface TitleContext {
   /** Prompt lines seen opening many different sessions; see db.recomputeBoilerplate. */
@@ -7,9 +8,13 @@ export interface TitleContext {
 }
 
 export interface TitleInputs {
+  /** A name the person gave the session themselves (`/rename`, or the app). */
+  customTitle?: string | null;
   aiTitle: string | null;
   enrichedTitle: string | null;
   firstPrompt: string | null;
+  /** The machine-written prompt that opened the session, if any; the last resort before ids. */
+  introPrompt?: string | null;
   prLink: { repository: string; number: number } | null;
   cwd: string | null;
   sessionId: string;
@@ -29,9 +34,9 @@ function fill(template: string, m: RegExpExecArray): string {
 }
 
 /**
- * Strip configured boilerplate, then take the first line with real content. Bootstrap
- * prompts for automated sessions are often several identical preamble lines followed by
- * the part that actually differs.
+ * Unwrap machine envelopes and skip learned boilerplate, then take the first line with
+ * real content. Bootstrap prompts for automated sessions are often several identical
+ * preamble lines followed by the part that actually differs.
  */
 function fromPrompt(prompt: string, cfg: Config, ctx: TitleContext): string | null {
   for (const extractor of cfg.titleExtractors) {
@@ -42,13 +47,8 @@ function fromPrompt(prompt: string, cfg: Config, ctx: TitleContext): string | nu
       // ignore malformed extractor
     }
   }
-  // Skip lines that open many other sessions too: an automated harness's preamble is
-  // identical everywhere, so it cannot distinguish this session from any other.
-  const line = prompt
-    .split("\n")
-    .map((l) => l.trim())
-    .find((l) => l.length > 0 && !ctx.boilerplate.has(l));
-  return line ? tidy(line) : null;
+  const line = headline(unwrapPrompt(prompt), ctx.boilerplate);
+  return line ? tidy(firstSentence(line)) : null;
 }
 
 /**
@@ -56,11 +56,12 @@ function fromPrompt(prompt: string, cfg: Config, ctx: TitleContext): string | nu
  * works with no configuration at all, so a zero-config install still labels every session.
  */
 export function titleFor(inputs: TitleInputs, cfg: Config, ctx: TitleContext = { boilerplate: new Set() }): string {
+  if (inputs.customTitle) return tidy(inputs.customTitle);
   if (inputs.enrichedTitle) return tidy(inputs.enrichedTitle);
   if (inputs.aiTitle) return tidy(inputs.aiTitle);
-  if (inputs.firstPrompt) {
-    const t = fromPrompt(inputs.firstPrompt, cfg, ctx);
-    if (t) return t;
+  for (const prompt of [inputs.firstPrompt, inputs.introPrompt]) {
+    const title = prompt ? fromPrompt(prompt, cfg, ctx) : null;
+    if (title) return title;
   }
   if (inputs.prLink) return `${inputs.prLink.repository}#${inputs.prLink.number}`;
   // Same "deepest meaningful segment" rule the grouping uses, so the two never disagree.

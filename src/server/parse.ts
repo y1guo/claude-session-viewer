@@ -1,4 +1,5 @@
 import { openSync, readSync, closeSync, statSync } from "node:fs";
+import { spawnRelay } from "./prompt.js";
 
 export interface ParsedRequest {
   messageId: string;
@@ -47,7 +48,18 @@ export interface FileDelta {
   /** Seconds of activity added by this chunk, given the caller's previous last timestamp. */
   activeSecondsDelta: number;
   aiTitle: string | null;
+  /** A name the person gave the session. */
+  customTitle: string | null;
+  /** The first prompt a person or an SDK caller sent. */
   firstPrompt: string | null;
+  /** The first prompt Claude Code injected itself, such as a coordinator's relay. */
+  introPrompt: string | null;
+  /** The local session whose command started this one, as recorded by Claude Code. */
+  parentSessionId: string | null;
+  /** The project coordinator that started this session. It runs in the cloud, so the id
+   * does not name any transcript under ~/.claude. */
+  coordinatorId: string | null;
+  project: { id: string; name: string } | null;
   prLink: { repository: string; number: number } | null;
   /** Byte offset of the end of the last COMPLETE line consumed. */
   bytesParsed: number;
@@ -75,7 +87,12 @@ interface Record_ {
   version?: string;
   entrypoint?: string;
   promptSource?: string;
+  isMeta?: boolean;
   aiTitle?: string;
+  customTitle?: string;
+  /** On `derived-from` records: the sessions this one came from, and how. */
+  sessions?: { type?: string; id?: string | null; via?: string }[];
+  attachment?: { type?: string; systemPrompt?: unknown };
   prNumber?: number;
   prRepository?: string;
   requestId?: string;
@@ -96,18 +113,22 @@ const SYNTHETIC_MODEL = "<synthetic>";
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
-/** Pull the first text out of a message's `content`, which is a string or a block array. */
+/** The text of a message's `content`, which is a string or a block array. */
 function textOf(content: unknown): string | null {
   if (typeof content === "string") return content;
-  if (Array.isArray(content)) {
-    for (const block of content) {
-      if (block && typeof block === "object") {
-        const b = block as { type?: string; text?: string };
-        if (b.type === "text" && typeof b.text === "string" && b.text.trim()) return b.text;
-      }
-    }
-  }
-  return null;
+  if (!Array.isArray(content)) return null;
+  const parts = (content as ({ type?: string; text?: string } | null)[])
+    .filter((b) => b?.type === "text" && typeof b.text === "string" && b.text.trim())
+    .map((b) => b!.text!);
+  return parts.length ? parts.join("\n") : null;
+}
+
+/** The project a thread belongs to, which Claude Code states only in the system prompt. */
+function projectOf(systemPrompt: unknown): { id: string; name: string } | null {
+  const parts: unknown[] = Array.isArray(systemPrompt) ? systemPrompt : [systemPrompt];
+  const text = parts.map((p) => (typeof p === "string" ? p : ((p as { text?: string } | null)?.text ?? ""))).join("\n");
+  const m = /^Project: "(.+?)" \(id: `(chan_\w+)`\)/m.exec(text);
+  return m?.[1] && m[2] ? { name: m[1], id: m[2] } : null;
 }
 
 /**
@@ -130,7 +151,12 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
     lastTs: null,
     activeSecondsDelta: 0,
     aiTitle: null,
+    customTitle: null,
     firstPrompt: null,
+    introPrompt: null,
+    parentSessionId: null,
+    coordinatorId: null,
+    project: null,
     prLink: null,
     bytesParsed: fromOffset,
   };
@@ -237,15 +263,34 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
         // "sdk"; filtering to "typed" would report 0 turns for all of them.
         if (rec.promptSource) {
           delta.userTurns++;
-          if (delta.firstPrompt === null) {
+          const injected = rec.isMeta === true || rec.promptSource === "system";
+          if (injected ? delta.introPrompt === null : delta.firstPrompt === null) {
             const t = textOf(rec.message?.content);
-            if (t) delta.firstPrompt = t;
+            if (t && injected) {
+              delta.introPrompt = t;
+              // Only a prompt Claude Code injected counts: anyone can paste a relay tag.
+              delta.coordinatorId = spawnRelay(t)?.sessionId ?? null;
+            } else if (t) delta.firstPrompt = t;
           }
         }
         break;
       }
       case "ai-title": {
         if (rec.aiTitle) delta.aiTitle = rec.aiTitle;
+        break;
+      }
+      case "custom-title": {
+        if (rec.customTitle) delta.customTitle = rec.customTitle;
+        break;
+      }
+      case "derived-from": {
+        // Compactions and resumes list the session itself; only a subprocess has a parent.
+        const parent = Array.isArray(rec.sessions) ? rec.sessions.find((s) => s?.via === "subprocess" && s.id && s.id !== rec.sessionId) : undefined;
+        if (parent?.id) delta.parentSessionId = parent.id;
+        break;
+      }
+      case "attachment": {
+        if (!delta.project && rec.attachment?.type === "prompt_snapshot") delta.project = projectOf(rec.attachment.systemPrompt);
         break;
       }
       case "pr-link": {
