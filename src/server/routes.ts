@@ -159,7 +159,7 @@ function toRow(r: SessionRecord, ctx: RowContext): SessionRow {
     apiCalls: r.api_calls,
     peakContext: r.peak_context,
     finalContext: r.final_context,
-    activeSeconds: r.active_seconds,
+    activeSeconds: Math.round(r.active_seconds),
     models,
     outputTokens: r.output_tokens,
     inputTokens: r.input_tokens,

@@ -183,7 +183,7 @@ function applyTargets(
     ON CONFLICT(path) DO UPDATE SET
       size = excluded.size, mtime = excluded.mtime, bytes_parsed = excluded.bytes_parsed,
       session_id = excluded.session_id, agent_id = excluded.agent_id,
-      last_ts = COALESCE(excluded.last_ts, file.last_ts)
+      last_ts = MAX(COALESCE(excluded.last_ts, file.last_ts), COALESCE(file.last_ts, excluded.last_ts))
   `);
   const insertTurn = db.prepare("INSERT OR IGNORE INTO turn (session_id, uuid) VALUES (?,?)");
   const sessionExists = db.prepare("SELECT 1 FROM session WHERE session_id = ?");
@@ -223,7 +223,7 @@ function applyTargets(
         delta.aiTitle, delta.customTitle, delta.firstPrompt, delta.introPrompt,
         delta.parentSessionId, delta.coordinatorId, delta.project?.id ?? null, delta.project?.name ?? null,
         delta.prLink?.repository ?? null, delta.prLink?.number ?? null,
-        newTurns, Math.round(delta.activeSecondsDelta),
+        newTurns, delta.activeSecondsDelta,
         // Bounds come from EVERY record, not just the assistant ones: a session whose
         // tail is tool results is still active (design §5).
         delta.firstTs, delta.firstTs, delta.firstTs,

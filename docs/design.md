@@ -307,7 +307,7 @@ CREATE TABLE session (
   started_at       INTEGER,
   last_activity_at INTEGER,
   user_turns       INTEGER NOT NULL DEFAULT 0,
-  active_seconds   INTEGER NOT NULL DEFAULT 0,
+  active_seconds   REAL NOT NULL DEFAULT 0, -- added to every few seconds while live; rounded only when read
   api_calls        INTEGER NOT NULL DEFAULT 0,
   peak_context     INTEGER NOT NULL DEFAULT 0,
   -- The model of the request that hit peak_context. The context % must be measured
@@ -485,8 +485,10 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
 - **Last updated** = `max(timestamp)`.
 - **Wall duration** = last − start. Meaningless for a session you left open overnight,
   so also:
-- **Active time** = sum of inter-message gaps **≤ 5 min** (configurable). This is the
-  number that answers "how long did I actually spend."
+- **Active time** = sum of inter-message gaps **≤ 5 min** (configurable), with the messages
+  in time order. This is the number that answers "how long did I actually spend."
+  Transcripts are not written in time order: adding up gaps in file order gave 130 hours
+  instead of 92 on 2026-12-23, and some sessions seemed active for longer than they lasted.
 - **User turns** = prompts a person or program sent: `user` records with `promptSource`
   `typed` (interactive), `slash`, or **`sdk`** (Multica and other SDK sessions), except
   automatic messages. A message is automatic when `promptSource` is `system`, `isMeta` is
