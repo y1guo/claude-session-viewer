@@ -14,11 +14,37 @@ const base: TitleInputs = {
 const empty = { boilerplate: new Set<string>() };
 
 describe("titleFor", () => {
+  it("shortens a long title at a word, or anywhere when it has no spaces", () => {
+    const words = titleFor({ ...base, aiTitle: "sketches ".repeat(40) }, defaultConfig, empty);
+    expect(words).toMatch(/ sketches…$/);
+    expect(words.length).toBeLessThanOrEqual(120);
+    expect(titleFor({ ...base, aiTitle: "图".repeat(300) }, defaultConfig, empty)).toHaveLength(120);
+  });
+
   it("prefers an enricher result, then the session's own title", () => {
     expect(titleFor({ ...base, enrichedTitle: "ENR-1 · real title", aiTitle: "generated" }, defaultConfig, empty)).toBe(
       "ENR-1 · real title",
     );
     expect(titleFor({ ...base, aiTitle: "generated" }, defaultConfig, empty)).toBe("generated");
+  });
+
+  it("shows the desktop app's title unless the person named the session", () => {
+    const inputs = { ...base, desktopTitle: "Fix the export button", enrichedTitle: "ENR-1", aiTitle: "generated", firstPrompt: "um, ok" };
+    expect(titleFor(inputs, defaultConfig, empty)).toBe("Fix the export button");
+    expect(titleFor({ ...inputs, customTitle: "Mine" }, defaultConfig, empty)).toBe("Mine");
+  });
+
+  it("names a coordinator's thread by its opening message, not a follow-up or the stock title", () => {
+    const stock = "Local session (from a project)";
+    const inputs = {
+      ...base,
+      desktopTitle: stock,
+      aiTitle: stock,
+      firstPrompt: "Um, think about it",
+      introPrompt: '<relay from="coordinator" session="s" reason="spawn"><note>Draw the new app icon</note></relay>',
+    };
+    expect(titleFor({ ...inputs, startedByCoordinator: true }, defaultConfig, empty)).toBe("Draw the new app icon");
+    expect(titleFor(inputs, defaultConfig, empty)).toBe("Um, think about it");
   });
 
   it("uses the first prompt when there is no title record", () => {

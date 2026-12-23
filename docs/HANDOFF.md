@@ -66,7 +66,7 @@ not require it."* Consequences, all of which are easy to violate by accident:
   patterns, extraction regexes, group rules, enrichers.
 - **Zero-config must be usable.** Someone who installs this and runs it with no config
   file gets sensible group labels (auto-derived from the nearest `.git` root — see
-  `design.md` §4.3) and a sensible title for every session (every ladder rung but 2 in
+  `design.md` §4.3) and a sensible title for every session (every ladder rung but 3 in
   §5 need no config).
 - **Optional tools stay optional.** A missing binary, a timeout, or a non-zero exit is a
   skipped enrichment, never an error, never a blocked index, never a failed page load.
@@ -209,8 +209,9 @@ indexer, run `npm test` — these are the cases that matter:
 ## Hard constraints
 
 - **Read-only on `~/.claude`.** Open `O_RDONLY`. The index DB goes to
-  `~/.local/state/claude-session-viewer/index.db`. Never write into `~/.claude`.
+  `~/.local/state/claude-session-viewer/index.db`. Never write into `~/.claude`
+  or the Claude desktop app's folder.
 - **Bind `127.0.0.1` only.** There is no auth, so listening on `0.0.0.0` would expose
   your prompt text to the network.
-- **No outbound network calls, no telemetry.** Session titles are derived from your own
-  prompts; this tool is local-only by design.
+- **No outbound network calls, no telemetry.** Session titles come from local files,
+  often your own prompts; this tool is local-only by design.

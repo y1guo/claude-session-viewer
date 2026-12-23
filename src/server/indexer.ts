@@ -29,7 +29,7 @@ import {
   recomputeSession,
   repriceRequests,
   resetAccumulators,
-  restoreEnrichment,
+  restoreTitles,
   setMeta,
 } from "./db.js";
 
@@ -311,7 +311,7 @@ export function indexOnce(db: DB, cfg: Config = loadConfig()): IndexResult {
   const known = getFileStates(db);
   const run = db.transaction(() => applyTargets(db, cfg, targets, known, true));
   const { parsed, removed } = run();
-  restoreEnrichment(db);
+  restoreTitles(db);
   if (parsed > 0 || removed > 0) recomputeBoilerplate(db);
 
   // A database with no recorded signature was just built with the current prices, so

@@ -189,7 +189,8 @@ for symlinking. I'd still push back — but it is workable.
 
 ```
   ~/.claude/projects/**.jsonl ─┐
-  ~/.claude/sessions/*.json  ──┼─▶  Indexer  ──▶  SQLite (~/.local/state/claude-session-viewer/index.db)
+  ~/.claude/sessions/*.json  ──┤
+  desktop app session titles ──┼─▶  Indexer  ──▶  SQLite (~/.local/state/claude-session-viewer/index.db)
   2s live poll / 30s sweep ────┘   (tail-parse)         │
                                                         ▼
                                    Hono API (127.0.0.1:7788)  ── SSE ──▶  React SPA
@@ -216,7 +217,7 @@ Transcripts are **append-only**, which is the whole design lever:
   every file already parsed.
 - Version the schema (`PRAGMA user_version`); on a bump, drop and rebuild — a rebuild is
   a one-off ~35 s, so migrations are never worth writing.
-- Never write to `~/.claude`. The DB lives in `~/.local/state/`. This is strictly a reader.
+- Never write to `~/.claude` or the desktop app's folder. The DB lives in `~/.local/state/`. This is strictly a reader.
 
 ### 4.2 Schema *(as built — generated from `src/server/db.ts`)*
 
@@ -284,6 +285,7 @@ CREATE TABLE session (
   entrypoint       TEXT,
   ai_title         TEXT,
   custom_title     TEXT,
+  desktop_title    TEXT,
   first_prompt     TEXT,
   intro_prompt     TEXT,
   -- Recorded links only (design §12); a session with neither has no known origin.
@@ -483,23 +485,29 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
   sessions the split was 5,991 without / 399 `sdk` / 12 `typed`. **Filtering to
   `typed` only would report 0 turns for every `multica` session** — the single easiest
   way to make this tool silently wrong.
-- **Title** — first hit in this ladder. Only rungs 2 and 4 involve config, so the core
+- **Title** — first hit in this ladder. Only rungs 3 and 5 involve config, so the core
   carries no knowledge of any particular workflow (see §1.6, §4.4):
   1. The name you gave the session, if any (`custom-title` record).
-  2. **Enricher result**, if an enabled enricher matched and resolved one (§4.4). *(as
+  2. The title the Claude desktop app shows, if the app knows the session. Project threads
+     have no title record in their transcript, so this is read from the app's own folder
+     (`claude-code-sessions/**/local_*.json`: session id and title only, read-only).
+  3. **Enricher result**, if an enabled enricher matched and resolved one (§4.4). *(as
      built: an explicitly configured tracker title outranks a generated one.)*
-  3. `ai-title` record, if any (interactive sessions only).
-  4. First `promptSource` prompt, skipping **learned boilerplate** — lines that open many
+  4. `ai-title` record, if any. Here and in rung 2, the app's stock name "Local session (from
+     a project)" does not count as a title.
+  5. First `promptSource` prompt, skipping **learned boilerplate** — lines that open many
      different sessions carry no identity, so they are detected from the corpus itself and
      skipped (`boilerplate` table). A configured `extract` pattern wins if one matches. A
      prompt that arrived inside an agent's relay or wake markup is unwrapped first, so the
-     title is the person's own sentence. If this prompt yields nothing, the session's opening
-     message is tried the same way.
-  5. `pr-link` record → `{prRepository}#{prNumber}`.
-  6. Last meaningful path segment of `cwd` (the task/workdir id).
-  7. Short session ID.
+     title is the person's own sentence; a relay note that opens `Task: …` is used before the
+     message cited with it. If this prompt yields nothing, the session's opening
+     message is tried the same way. In a session a coordinator started, that opening message
+     goes first: the first prompt there is only a later follow-up.
+  6. `pr-link` record → `{prRepository}#{prNumber}`.
+  7. Last meaningful path segment of `cwd` (the task/workdir id).
+  8. Short session ID.
 
-  Every rung but 2 works with no configuration at all. A user with no config file gets
+  Every rung but 3 works with no configuration at all. A user with no config file gets
   a sensible title for every session; a user with one gets a better title for the
   families they care about.
 - **API calls** = distinct `message.id`, excluding `<synthetic>` records. Claude Code writes
@@ -631,7 +639,7 @@ rows for files that vanish).
 ## 7. Security & operational notes
 
 - Bind **127.0.0.1 only**. No auth, so it must never listen on `0.0.0.0`.
-- Read-only on `~/.claude`; opened `O_RDONLY`, DB written elsewhere.
+- Read-only on `~/.claude` and the Claude desktop app's session files (id and title only); opened `O_RDONLY`, DB written elsewhere.
 - **No telemetry, ever.** Session titles and prompt-derived fallbacks are your own
   prompt text and never leave the machine.
 - **Zero outbound network calls in the default configuration.** The only escape hatch is
@@ -912,7 +920,7 @@ CREATE VIRTUAL TABLE msg_fts USING fts5(
   no auth and no outbound calls; this raises the stakes on all three, and the state dir
   should be created `0700`.
 - **A schema bump rebuilds everything, and used to destroy enrichment.** *(Fixed in
-  `SCHEMA_VERSION` 8: `carryEnrichment` / `restoreEnrichment` in `db.ts`.)*
+  `SCHEMA_VERSION` 8: `carryTitles` / `restoreTitles` in `db.ts`.)*
   Observed on 2026-09-15: restarting the service onto `SCHEMA_VERSION = 7` dropped the
   tables, and with them all 2,630 `enriched_title` values, which then refetch from an
   external CLI at 200 per 2 minutes — ~25 minutes of degraded titles. Enriched titles come

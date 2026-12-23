@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import { Hono } from "hono";
 import { loadConfig } from "./config.js";
 import { openDb } from "./db.js";
+import { syncDesktopTitles } from "./desktop.js";
 import { enrichTitles } from "./enrich.js";
 import { indexOnce, indexSessions } from "./indexer.js";
 import { readLiveSessions } from "./live.js";
@@ -20,6 +21,7 @@ const cfg = loadConfig();
 const db = openDb(dbPath());
 
 const first = indexOnce(db, cfg);
+syncDesktopTitles(db);
 console.log(`indexed ${first.scanned} transcripts (${first.parsed} parsed, ${first.removed} pruned) in ${first.ms}ms`);
 
 // Title enrichment is opt-in and best-effort; failures are never fatal.
@@ -74,7 +76,8 @@ setInterval(() => {
 setInterval(() => {
   try {
     const r = indexOnce(db, loadConfig());
-    if (r.parsed > 0 || r.removed > 0) {
+    const retitled = syncDesktopTitles(db);
+    if (r.parsed > 0 || r.removed > 0 || retitled > 0) {
       broadcast("reindexed", { scope: "full", parsed: r.parsed, removed: r.removed, ms: r.ms });
     }
   } catch (err) {

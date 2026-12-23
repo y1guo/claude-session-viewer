@@ -4,7 +4,7 @@ A localhost web app for inspecting your Claude Code sessions: every session in a
 table, subagent hierarchy, live busy/idle status, and token / context-window numbers you
 can trust.
 
-Reads `~/.claude/` **read-only**. Local-only: no telemetry, and no outbound network calls
+Reads `~/.claude/` and the Claude desktop app's session titles **read-only**. Local-only: no telemetry, and no outbound network calls
 in the default configuration.
 
 ## Quick start
@@ -16,7 +16,8 @@ npm start          # builds the UI, indexes, serves http://127.0.0.1:7788
 
 The first index reads every transcript (~35s for a 1.4 GB history); after that it only
 reads the bytes appended since the last pass, so refreshes are milliseconds. No config
-file is needed — project groups and session titles are derived from the transcripts.
+file is needed — project groups and session titles are derived from the transcripts
+and, if it is installed, the Claude desktop app.
 
 For development, `npm run dev` runs the API and a Vite dev server with hot reload.
 
@@ -164,8 +165,9 @@ With no configuration, a session is grouped by the deepest meaningful segment of
 so a repo lands in the same group whether it was a permanent checkout or a throwaway
 agent workspace.
 
-Titles come from the first available of: the name you gave the session, an enricher result,
-the session's own generated title, the first prompt (unwrapped if another agent relayed it), a linked PR, the working directory, the session id. Prompt lines
+Titles come from the first available of: the name you gave the session, the title
+the Claude desktop app shows, an enricher result, the session's own generated title, the
+message that began the session (unwrapped if another agent relayed it), a linked PR, the working directory, the session id. Prompt lines
 that open *many different sessions* are detected as boilerplate and skipped
 automatically, which keeps fleets of automated sessions from all sharing one useless
 title. That detection is learned from your data — nothing about any particular tool is
@@ -211,7 +213,7 @@ cached per id.
 ## Notes
 
 - The index lives in `~/.local/state/claude-session-viewer/index.db`. Deleting it is
-  safe; it rebuilds from the transcripts.
+  safe; it rebuilds from the transcripts and the desktop app's titles.
 - The index mirrors the filesystem: if you delete a transcript, it leaves the viewer too.
 - It binds `127.0.0.1` only and rejects requests whose `Host` header isn't loopback, so a
   web page can't reach it by DNS rebinding. There is no auth and it serves your own prompt

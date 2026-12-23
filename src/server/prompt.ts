@@ -50,7 +50,11 @@ export function unwrapPrompt(raw: string): string {
     text = decodeEntities(said).replace(/<attachment\b[^>]*\/?>(?:<\/attachment>)?/g, "");
   } else if (/^\s*<relay\s/.test(text)) {
     const cited = [...text.matchAll(/<cited\s([^>]*)>([\s\S]*?)<\/cited>/g)].filter((m) => /author="user"/.test(m[1]!));
-    text = decodeEntities(cited.at(-1)?.[2] ?? element(text, "note") ?? "");
+    const note = element(text, "note") ?? "";
+    // A note that opens "Task: …" says what the session is for; the message cited with it may
+    // be any part of a longer conversation.
+    const task = /^Task:\s*(\S[\s\S]*)$/.exec(note)?.[1];
+    text = decodeEntities(task ? task[0]!.toUpperCase() + task.slice(1) : (cited.at(-1)?.[2] ?? note));
   } else if (/^\s*<command-(?:name|message|args)>/.test(text)) {
     text = `${element(text, "command-name") ?? ""} ${element(text, "command-args") ?? ""}`;
   } else if (/^\s*<task-notification>/.test(text)) {
@@ -98,7 +102,7 @@ export function headline(text: string, boilerplate: Set<string>): string | null 
   return pick ? plain(pick.replace(/^>\s*/, "")) || null : null;
 }
 
-/** Cut long text after its first full sentence when that gives a usable name. */
+/** Cut long text after its first full sentence, or a clause of it, when that gives a usable name. */
 export function firstSentence(s: string, min = 12, max = 110): string {
   if (s.length <= 80) return s;
   for (const m of s.matchAll(/[.?!](?=\s)|[。？！]/g)) {
@@ -106,5 +110,9 @@ export function firstSentence(s: string, min = 12, max = 110): string {
     if (end > max) break;
     if (end >= min) return s.slice(0, end).replace(/[.。]$/, "");
   }
-  return s;
+  // One long sentence: stop at the last clause that fits, rather than mid-word at the limit.
+  if (s.length <= max) return s;
+  const clause = [...s.slice(0, 90).matchAll(/[,;:](?=\s)|\s(?=\()|[，；：]/g)].at(-1);
+  const cut = clause ? s.slice(0, clause.index).replace(/\s\([^)]*$/, "") : "";
+  return cut.length >= min ? cut : s;
 }
