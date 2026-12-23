@@ -11,6 +11,9 @@
       // Both versions share the choice.
       const theme = localStorage.getItem("theme");
       if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+      // The look belongs to this version alone.
+      const look = localStorage.getItem("next.look");
+      document.documentElement.dataset.look = ["material", "apple", "fluent", "terminal"].includes(look) ? look : "default";
     </script>
   </head>
   <body>

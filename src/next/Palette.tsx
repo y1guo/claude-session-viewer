@@ -47,7 +47,7 @@ export function useSearch(q: string, file: number | null, on: boolean): Search {
   return state;
 }
 
-const PAGES: [string, string, string][] = [["Now", "", "What is open and what happened today"], ["Sessions", "sessions", "Every session"], ["Map", "map", "Which session started which"], ["Spend", "spend", "What the money went to"], ["Overhead", "setup", "What every call carries"], ["Settings", "settings", "Theme, refresh and interpretations"], ["Guide", "guide", "What the words, colors and drawings mean"]];
+const PAGES: [string, string, string][] = [["Now", "", "What is open and what happened today"], ["Sessions", "sessions", "Every session"], ["Map", "map", "Which session started which"], ["Spend", "spend", "What the money went to"], ["Overhead", "setup", "What every call carries"], ["Settings", "settings", "Style, light or dark, refresh and interpretations"], ["Guide", "guide", "What the words, colors and drawings mean"]];
 
 export function Palette({ open, onClose }: { open: boolean; onClose: () => void }): JSX.Element {
   const { sessions, byId } = useApp();

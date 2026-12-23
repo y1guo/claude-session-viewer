@@ -3,6 +3,7 @@ import { REFRESH_EVERY } from "../../web/api.js";
 import { useApp } from "../data.js";
 import { INTERPRETATIONS } from "../glossary.js";
 import { animate, urlOf } from "../route.js";
+import { Looks } from "../looks.js";
 import { Head, linkTo, Segments, Toggle } from "../ui.js";
 
 const icon = (d: JSX.Element): JSX.Element => <svg viewBox="0 0 18 18" aria-hidden="true">{d}</svg>;
@@ -16,7 +17,7 @@ function Theme(): JSX.Element {
   const [theme, setTheme] = useState(() => THEMES.find(([t]) => t === localStorage.getItem("theme"))?.[0] ?? "system");
   return (
     <Segments
-      label="Theme" value={theme} options={THEMES}
+      label="Light or dark" value={theme} options={THEMES}
       onChange={(next) => {
         localStorage.setItem("theme", next);
         animate(() => {
@@ -35,8 +36,12 @@ export function Settings(): JSX.Element {
     <>
       <Head title="Settings">Kept in this browser. Nothing here changes Claude or its files.</Head>
       <div className="rowed">
+        <section className="whole">
+          <h2>Style</h2>
+          <div><Looks /></div>
+        </section>
         <section>
-          <h2>Theme</h2>
+          <h2>Light or dark</h2>
           <div><div className="set-control"><Theme /></div><p>The classic version uses the same choice.</p></div>
         </section>
         <section>
