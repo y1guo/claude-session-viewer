@@ -9,10 +9,11 @@ import Palette from "./Palette.js";
 import Sessions from "./views/Sessions.js";
 import Timeline from "./views/Timeline.js";
 import { isOpen } from "./tree.js";
-import { Icon } from "./ui.js";
+import { Icon, isTyping } from "./ui.js";
 import { follow, toUrl, useUrl, VIEW_LABEL, VIEWS, type UrlState } from "./url.js";
 
-const NO_CONFIG: UiConfig = { showCost: true, groupCounts: [] };
+/** Costs stay out until the setting is known, for those who turned them off. */
+const NO_CONFIG: UiConfig = { showCost: false, groupCounts: [] };
 const FOLDERS_SHOWN = 10;
 
 const THEMES = ["system", "light", "dark"] as const;
@@ -27,7 +28,7 @@ function useTheme(): [Theme, (t: Theme) => void] {
   return [theme, setTheme];
 }
 
-function Sidebar({ url, config, openCount, refresh, onJump }: { url: UrlState; config: UiConfig; openCount: number; refresh: Refresh; onJump: () => void }): JSX.Element {
+function Sidebar({ url, config, configError, openCount, refresh, onJump }: { url: UrlState; config: UiConfig; configError: boolean; openCount: number; refresh: Refresh; onJump: () => void }): JSX.Element {
   const [all, setAll] = useState(false);
   const [theme, setTheme] = useTheme();
   const shown = all ? config.groupCounts : config.groupCounts.slice(0, FOLDERS_SHOWN);
@@ -60,6 +61,7 @@ function Sidebar({ url, config, openCount, refresh, onJump }: { url: UrlState; c
         <a {...link({ group: "" })} aria-current={!url.group || undefined}>
           <span>All folders</span>
         </a>
+        {configError && <button className="link" onClick={refresh.now}>Could not load. Try again</button>}
         {folders.map((g) => (
           <a key={g.group} {...link({ group: g.group })} aria-current={url.group === g.group || undefined} title={g.group}>
             <span>{g.group}</span>
@@ -81,7 +83,7 @@ function Sidebar({ url, config, openCount, refresh, onJump }: { url: UrlState; c
             ))}
           </select>
         </label>
-        {refresh.down || refresh.failed ? <p className="down">{refresh.down ? "Viewer not responding" : "Refresh failed"}</p> : <p>Refreshed at {clock(refresh.at)}</p>}
+        <p>Refreshed at {clock(refresh.at)}</p>
       </footer>
     </nav>
   );
@@ -99,8 +101,7 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      const typing = e.target instanceof HTMLElement && e.target.closest("input, select, textarea");
-      if ((e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) || (e.key === "/" && !typing)) {
+      if ((e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) || (e.key === "/" && !isTyping(e))) {
         e.preventDefault();
         setJumping(true);
       }
@@ -117,7 +118,7 @@ export default function App(): JSX.Element {
   return (
     <RefreshContext.Provider value={refresh}>
     <div className="app">
-      <Sidebar url={url} config={config} openCount={open.length} refresh={refresh} onJump={() => setJumping(true)} />
+      <Sidebar url={url} config={config} configError={!loadedConfig.data && loadedConfig.error !== null} openCount={open.length} refresh={refresh} onJump={() => setJumping(true)} />
       <main>
         {url.view === "sessions" && <Sessions {...props} open={open} />}
         {url.view === "map" && <MapView {...props} />}

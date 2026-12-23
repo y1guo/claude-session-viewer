@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LineageSession } from "../src/shared/types.js";
-import { buildForest, buildMap, foldRepeats, layoutTree, sections } from "../src/web/tree.js";
+import { buildForest, buildMap, foldRepeats, layoutTree, pathTo, sections } from "../src/web/tree.js";
 import { DEFAULTS, parseUrl, toUrl } from "../src/web/url.js";
 
 const now = new Date(2026, 5, 15, 12).getTime();
@@ -28,6 +28,9 @@ describe("foldRepeats", () => {
     const items = foldRepeats(buildForest([row("x"), ...same, row("4", { title: "Check run", live: "busy" })]));
     expect(items.map((i) => (i.kind === "run" ? i.nodes.length : i.node.row.sessionId))).toEqual(["x", 3, "4"]);
     expect(foldRepeats(buildForest(same.slice(1)))).toHaveLength(2);
+    // The key outlives a new member, or an opened run would close on refresh.
+    const key = (rows: LineageSession[]) => foldRepeats(buildForest(rows)).find((i) => i.kind === "run")?.key;
+    expect(key([row("0", { title: "Check run" }), ...same])).toBe(key(same));
   });
 });
 
@@ -56,9 +59,18 @@ describe("map", () => {
 
   it("puts a parent on its first child's row, and opens folded nodes on request", () => {
     const lead = buildMap(data, false).find((n) => n.id === "lead")!;
-    const at = (toggled: string[]) => layoutTree(lead, new Set(toggled)).placed.map((p) => [p.node.id, p.depth, p.row]);
+    const at = (toggled: string[]) => layoutTree(lead, new Map(toggled.map((id) => [id, true]))).placed.map((p) => [p.node.id, p.depth, p.row]);
     expect(at([])).toEqual([["lead", 0, 0], ["lead/agents", 1, 0], ["worker", 1, 1]]);
     expect(at(["lead/agents"])).toEqual([["lead", 0, 0], ["lead/agents", 1, 0], ["lead/a1", 2, 0], ["lead/a2", 3, 0], ["worker", 1, 1]]);
+  });
+});
+
+describe("map edge cases", () => {
+  it("joins sessions whose parent has no transcript here, and finds one inside a fold", () => {
+    const trees = buildMap(["1", "2", "3"].map((id) => row(id, { title: "Check run", parentId: "gone" })), false);
+    expect(trees).toMatchObject([{ id: "gone", kind: "missing", children: [{ kind: "run" }] }]);
+    expect(pathTo(trees[0]!, "2")!.map((n) => n.kind)).toEqual(["missing", "run"]);
+    expect(pathTo(trees[0]!, "other")).toBeNull();
   });
 });
 

@@ -75,7 +75,7 @@ describe("firstSentence", () => {
 
 describe("spawnRelay", () => {
   it("reports the coordinator only for a relay that started the session", () => {
-    expect(spawnRelay('<relay from="coordinator" session="session_01A" reason="spawn">hi</relay>')).toEqual({ sessionId: "session_01A" });
+    expect(spawnRelay('<relay from="coordinator" session="session_01A" reason="spawn">hi</relay>')).toBe("session_01A");
     expect(spawnRelay('<relay from="coordinator" session="session_01A" reason="message">hi</relay>')).toBeNull();
     expect(spawnRelay('Why does it show <relay session="x" reason="spawn">?')).toBeNull();
   });

@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { fetchLineage, useLoad } from "../api.js";
 import { absolute, duration, plural, usd } from "../format.js";
-import { buildMap, isFolded, layoutTree, type MapNode, type Placed } from "../tree.js";
-import { Failed, Icon, Page, pickRange, RangePicker, rangeStart, Skeleton, Status, useToggled } from "../ui.js";
+import { buildMap, isFolded, layoutTree, pathTo, type Choices, type MapNode, type Placed } from "../tree.js";
+import { Failed, Icon, Page, pickRange, RangePicker, rangeStart, SHOW_IN_MAP, Skeleton, Status, useChoices } from "../ui.js";
 import { follow, toUrl, type UrlState } from "../url.js";
 
 const RANGES = ["24h", "7d", "30d", "All"] as const;
@@ -23,10 +23,23 @@ function edgePath(p: Placed, c: Placed): string {
 }
 
 function nameOf(node: MapNode): string {
-  if (node.kind === "session") return node.row.title ?? node.row.sessionId;
+  if (node.kind === "session") return node.row.title;
   if (node.kind === "agent") return node.agent.description ?? node.agent.agentType ?? "Subagent";
   if (node.kind === "project") return node.name;
+  if (node.kind === "missing") return "Session not on this computer";
   return node.kind === "agents" ? plural(node.count, "subagent") : node.title;
+}
+
+/** Short values in a row, each with its name on hover and for screen readers. */
+function Facts({ of }: { of: ([string, string] | false | null | "")[] }): JSX.Element {
+  const facts = of.filter((f): f is [string, string] => Boolean(f));
+  return (
+    <span className="node-sub">
+      {facts.map(([label, value], i) => (
+        <span key={label} title={label}>{i > 0 && " · "}<span className="sr">{label} </span>{value}</span>
+      ))}
+    </span>
+  );
 }
 
 function Node({ node, url, showCost, folded, toggle }: { node: MapNode; url: UrlState; showCost: boolean; folded: boolean; toggle: () => void }): JSX.Element {
@@ -37,12 +50,11 @@ function Node({ node, url, showCost, folded, toggle }: { node: MapNode; url: Url
   );
   if (node.kind === "session") {
     const r = node.row;
-    const facts = [duration(r.activeSeconds), showCost ? usd(r.rollup.costUsd) : null, absolute(r.startedAt)].filter(Boolean).join(" · ");
     return (
       <>
-        <a className={`node node-session${url.session === r.sessionId ? " selected" : ""}`} href={toUrl({ ...url, session: r.sessionId })} onClick={(e) => follow(e, { session: r.sessionId })} title={r.title ?? undefined} aria-current={url.session === r.sessionId || undefined}>
+        <a className={`node node-session${url.session === r.sessionId ? " selected" : ""}`} href={toUrl({ ...url, session: r.sessionId })} onClick={(e) => follow(e, { session: r.sessionId })} title={r.title} aria-current={url.session === r.sessionId || undefined}>
           <span className="node-title"><Status live={r.live} /><span>{r.title}</span></span>
-          <span className="node-sub">{facts}</span>
+          <Facts of={[["Active time", duration(r.activeSeconds)], showCost && ["Est. cost with subagents", usd(r.rollup.costUsd)], ["Started", absolute(r.startedAt)]]} />
         </a>
         {expander}
       </>
@@ -53,9 +65,20 @@ function Node({ node, url, showCost, folded, toggle }: { node: MapNode; url: Url
     const time = a.startedAt && a.lastActivityAt ? duration((a.lastActivityAt - a.startedAt) / 1000) : "—";
     return (
       <>
-        <div className="node node-agent" title={a.description ?? undefined}>
+        <div className="node node-agent" title={nameOf(node)}>
           <span className="node-title"><span>{nameOf(node)}</span></span>
-          <span className="node-sub">{[a.agentType, time, showCost ? usd(a.costUsd) : null].filter(Boolean).join(" · ")}</span>
+          <Facts of={[a.agentType && ["Type", a.agentType], ["Time from start to finish", time], showCost && ["Est. cost, already in its session's", usd(a.costUsd)]]} />
+        </div>
+        {expander}
+      </>
+    );
+  }
+  if (node.kind === "missing") {
+    return (
+      <>
+        <div className="node node-missing">
+          <span className="node-title"><span>{nameOf(node)}</span></span>
+          <span className="node-sub">Transcript deleted or kept elsewhere</span>
         </div>
         {expander}
       </>
@@ -81,8 +104,8 @@ function Node({ node, url, showCost, folded, toggle }: { node: MapNode; url: Url
   );
 }
 
-function Tree({ root, url, showCost, toggled, toggle }: { root: MapNode; url: UrlState; showCost: boolean; toggled: ReadonlySet<string>; toggle: (id: string) => void }): JSX.Element {
-  const { placed, rows } = useMemo(() => layoutTree(root, toggled), [root, toggled]);
+function Tree({ root, url, showCost, choices, choose }: { root: MapNode; url: UrlState; showCost: boolean; choices: Choices; choose: (id: string, open: boolean) => void }): JSX.Element {
+  const { placed, rows } = useMemo(() => layoutTree(root, choices), [root, choices]);
   const width = (Math.max(...placed.map((p) => p.depth)) + 1) * COL;
   const height = rows * ROW;
   return (
@@ -94,7 +117,7 @@ function Tree({ root, url, showCost, toggled, toggle }: { root: MapNode; url: Ur
         <div key={p.node.id} className="place" style={{ left: p.depth * COL, top: p.row * ROW, width: NODE_W, height: NODE_H }}>
           {/* The lines say this to the eye only. */}
           {p.parent && <span className="sr">Started by {nameOf(p.parent.node)}: </span>}
-          <Node node={p.node} url={url} showCost={showCost} folded={isFolded(p.node, toggled)} toggle={() => toggle(p.node.id)} />
+          <Node node={p.node} url={url} showCost={showCost} folded={isFolded(p.node, choices)} toggle={() => choose(p.node.id, isFolded(p.node, choices))} />
         </div>
       ))}
     </div>
@@ -104,14 +127,49 @@ function Tree({ root, url, showCost, toggled, toggle }: { root: MapNode; url: Ur
 export default function MapView({ url, showCost, tick }: { url: UrlState; showCost: boolean; tick: number }): JSX.Element {
   const range = pickRange(RANGES, url.range, "7d");
   const [agentOnly, setAgentOnly] = useState(false);
-  const [toggled, toggle] = useToggled();
+  const [choices, choose] = useChoices();
   const { data, error, stale, retry } = useLoad(`${range}|${url.group}`, () => fetchLineage({ from: rangeStart(range), group: url.group }), tick);
-  const trees = useMemo(() => (data ? buildMap(data.sessions, agentOnly) : []), [data, agentOnly]);
+  const all = useMemo(() => (data ? buildMap(data.sessions, true) : []), [data]);
+  const linked = useMemo(() => (data ? buildMap(data.sessions, false) : []), [data]);
+  const trees = agentOnly ? all : linked;
+  const agentOnlyHidden = all.length - trees.length;
+
+  const [asked, setAsked] = useState(0);
+  useEffect(() => {
+    const again = (): void => setAsked((n) => n + 1);
+    window.addEventListener(SHOW_IN_MAP, again);
+    return () => window.removeEventListener(SHOW_IN_MAP, again);
+  }, []);
+  // Bring the selected session into view once each time it is chosen, not on every refresh.
+  const shownFor = useRef("");
+  useEffect(() => {
+    const target = url.session && `${url.session}|${range}|${url.group}|${asked}`;
+    if (!target) shownFor.current = "";
+    if (!target || !data || stale || shownFor.current === target) return;
+    const folded = trees.flatMap((t) => pathTo(t, url.session) ?? []).filter((n) => isFolded(n, choices));
+    folded.forEach((n) => choose(n.id, true));
+    if (folded.length) return; // comes back here once they are open
+    const node = document.querySelector(".node-session.selected");
+    if (!node) return;
+    shownFor.current = target;
+    // In a small window the details cover the right side.
+    const inline = window.matchMedia("(max-width: 1100px)").matches ? "start" : "nearest";
+    node.scrollIntoView({ block: "nearest", inline });
+  });
+
+  const notes = data
+    ? [
+        "Which session started which.",
+        data.unlinked && `${plural(data.unlinked, "session")} recorded no link and ${data.unlinked === 1 ? "is" : "are"} not drawn.`,
+        agentOnlyHidden && `${agentOnlyHidden} more only used subagents.`,
+        showCost && "Costs include subagents and use API list prices, not your bill.",
+      ].filter(Boolean).join(" ")
+    : "\u00a0";
 
   return (
     <Page
       title="Map"
-      note={data ? `Which session started which.${data.unlinked ? ` ${plural(data.unlinked, "session")} recorded no link and ${data.unlinked === 1 ? "is" : "are"} not drawn.` : ""}` : "\u00a0"}
+      note={notes}
       tools={
         <>
           <label className="check">
@@ -134,7 +192,7 @@ export default function MapView({ url, showCost, tick }: { url: UrlState; showCo
         <>
           <div className={`map${stale ? " stale" : ""}`}>
             {trees.map((t) => (
-              <Tree key={t.id} root={t} url={url} showCost={showCost} toggled={toggled} toggle={toggle} />
+              <Tree key={t.id} root={t} url={url} showCost={showCost} choices={choices} choose={choose} />
             ))}
           </div>
           <div className="legend">

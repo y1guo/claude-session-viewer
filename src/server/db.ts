@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Config } from "./config.js";
 import type { ParsedApiError, ParsedRequest } from "./parse.js";
@@ -8,7 +8,7 @@ import { costOf } from "./pricing.js";
 export type DB = Database.Database;
 
 /** Bumping this drops and rebuilds the index — a full rebuild costs ~15s, so migrations aren't worth writing. */
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 
 const SCHEMA = `
 CREATE TABLE file (
@@ -141,8 +141,11 @@ CREATE TABLE boilerplate (line TEXT PRIMARY KEY, sessions INTEGER NOT NULL);
 `;
 
 export function openDb(path: string): DB {
-  mkdirSync(dirname(path), { recursive: true });
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const db = new Database(path);
+  // It holds prompt text, which ~/.claude keeps private to the user. SQLite gives new side
+  // files the mode of the database; ones left by an older version need it set.
+  for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) chmodSync(file, 0o600);
   db.pragma("journal_mode = WAL");
   db.pragma("synchronous = NORMAL");
 

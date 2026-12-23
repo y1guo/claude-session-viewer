@@ -269,7 +269,7 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
             if (t && injected) {
               delta.introPrompt = t;
               // Only a prompt Claude Code injected counts: anyone can paste a relay tag.
-              delta.coordinatorId = spawnRelay(t)?.sessionId ?? null;
+              delta.coordinatorId = spawnRelay(t);
             } else if (t) delta.firstPrompt = t;
           }
         }
@@ -286,7 +286,8 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
       case "derived-from": {
         // Compactions and resumes list the session itself; only a subprocess has a parent.
         const parent = Array.isArray(rec.sessions) ? rec.sessions.find((s) => s?.via === "subprocess" && s.id && s.id !== rec.sessionId) : undefined;
-        if (parent?.id) delta.parentSessionId = parent.id;
+        // The first one started it; a later one resumed it.
+        if (parent?.id) delta.parentSessionId ??= parent.id;
         break;
       }
       case "attachment": {

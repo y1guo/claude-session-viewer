@@ -221,9 +221,9 @@ cached per id.
 
 ## Status
 
-Milestones 1-4 are working: the indexer and Sessions table, live status, the Map,
-the Timeline, and Insights with cost estimation. See `docs/design.md` §8 for
-what remains.
+Working: the indexer and Sessions list, live status, the Map, the Timeline, Insights with
+cost estimation, and the optional enrichers. A separate `/live` dashboard is still open; see
+`docs/design.md` §8.
 
 ## Docs
 

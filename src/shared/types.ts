@@ -10,9 +10,11 @@ export interface SessionRow {
   gitBranch: string | null;
   ccVersion: string | null;
   entrypoint: string | null;
-  title: string | null;
+  title: string;
   /** The session whose command started this one. Null means none was recorded, not "none". */
   parentId: string | null;
+  /** How many sessions this one started, whatever the current filters show. */
+  startedCount: number;
   /** The claude.ai project this session is a thread of. */
   project: { id: string; name: string } | null;
   /** The project coordinator that started it: a cloud session with no transcript here. */
@@ -98,7 +100,7 @@ export interface SessionDetailResponse {
 
 export interface SessionsResponse {
   sessions: SessionRow[];
-  /** Parents of the rows above that the filters left out, so every child has a place. */
+  /** Parents that are not among the rows above, so every child has a place. */
   ancestors: SessionRow[];
   total: number;
 }

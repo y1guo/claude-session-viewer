@@ -155,6 +155,8 @@ describe("parseFile", () => {
     });
     const path = tmpFile("origin.jsonl", [
       { type: "derived-from", sessionId: "s1", sessions: [{ type: "launch", id: "parent-1", via: "subprocess" }] },
+      // Resumed from another session later; the first is still the one that started it.
+      { type: "derived-from", sessionId: "s1", sessions: [{ type: "launch", id: "parent-2", via: "subprocess" }] },
       { type: "attachment", attachment: { type: "prompt_snapshot", systemPrompt: ["Intro", '## Where\n\nProject: "Site redesign" (id: `chan_01x`)\n'] } },
       user('<relay from="coordinator" session="session_01A" reason="spawn"><note>Take this</note></relay>', { isMeta: true, promptSource: "system" }),
       user("Redesign the site", { promptSource: "sdk" }),
