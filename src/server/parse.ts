@@ -109,7 +109,35 @@ interface Record_ {
   };
 }
 
-const SYNTHETIC_MODEL = "<synthetic>";
+export const SYNTHETIC_MODEL = "<synthetic>";
+
+const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
+
+/** What an `assistant` record says about its call: everything that is priced, and the effort. */
+/* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+export function usageOf(rec: any): Omit<ParsedRequest, "messageId" | "ts" | "stopReason" | "serviceTier"> {
+  const u = rec.message?.usage ?? {};
+  const inputTokens = num(u.input_tokens);
+  const cacheRead = num(u.cache_read_input_tokens);
+  const cacheCreation = num(u.cache_creation_input_tokens);
+  // Without a TTL breakdown every write is the API's default 5-minute TTL.
+  const cacheCreation1h = num(u.cache_creation?.ephemeral_1h_input_tokens);
+  return {
+    model: str(rec.message?.model),
+    inputTokens,
+    cacheRead,
+    cacheCreation,
+    cacheCreation5m: Math.max(0, cacheCreation - cacheCreation1h),
+    cacheCreation1h,
+    outputTokens: num(u.output_tokens),
+    thinkingTokens: num(u.output_tokens_details?.thinking_tokens),
+    contextTokens: inputTokens + cacheRead + cacheCreation,
+    speed: str(u.speed),
+    inferenceGeo: str(u.inference_geo),
+    webSearchRequests: num(u.server_tool_use?.web_search_requests),
+    effort: str(rec.perTurnEffort) ?? str(rec.effort),
+  };
+}
 
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
@@ -231,30 +259,12 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
           if (rec.isApiErrorMessage && text) delta.apiErrors.push({ messageId: id, ts: ts ?? 0, text: text.slice(0, 300) });
           break;
         }
-        const u = rec.message?.usage ?? {};
-        const input = num(u.input_tokens);
-        const cacheRead = num(u.cache_read_input_tokens);
-        const cacheCreation = num(u.cache_creation_input_tokens);
-        // Without a TTL breakdown every write is the API's default 5-minute TTL.
-        const cacheCreation1h = u.cache_creation ? num(u.cache_creation.ephemeral_1h_input_tokens) : 0;
         delta.requests.push({
           messageId: id,
           ts: ts ?? 0,
-          model: rec.message?.model ?? null,
-          inputTokens: input,
-          cacheRead,
-          cacheCreation,
-          cacheCreation5m: Math.max(0, cacheCreation - cacheCreation1h),
-          cacheCreation1h,
-          outputTokens: num(u.output_tokens),
-          thinkingTokens: num(u.output_tokens_details?.thinking_tokens),
-          contextTokens: input + cacheRead + cacheCreation,
+          ...usageOf(rec),
           stopReason: rec.message?.stop_reason ?? null,
-          serviceTier: u.service_tier ?? null,
-          speed: u.speed ?? null,
-          inferenceGeo: u.inference_geo ?? null,
-          webSearchRequests: num(u.server_tool_use?.web_search_requests),
-          effort: rec.perTurnEffort ?? rec.effort ?? null,
+          serviceTier: rec.message?.usage?.service_tier ?? null,
         });
         break;
       }

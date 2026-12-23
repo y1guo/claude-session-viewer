@@ -2,9 +2,11 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { loadConfig } from "./config.js";
 import { openDb } from "./db.js";
+import { startDeep } from "./deep/client.js";
+import { createDeepRoutes } from "./deep/routes.js";
 import { syncDesktopTitles } from "./desktop.js";
 import { enrichTitles } from "./enrich.js";
 import { indexOnce, indexSessions } from "./indexer.js";
@@ -102,6 +104,8 @@ app.use("*", async (c, next) => {
 });
 
 app.route("/", createRoutes(db));
+const deep = startDeep();
+app.route("/", createDeepRoutes(db, deep));
 
 app.get("/api/events", (c) => {
   return new Response(
@@ -141,11 +145,19 @@ app.get("/api/events", (c) => {
   );
 });
 
-const webRoot = join(import.meta.dirname, "..", "..", "dist", "web");
-if (existsSync(webRoot)) {
-  // Re-read when the file changes: a rebuild emits new hashed asset names, and serving
-  // the previous index.html would point the browser at files that no longer exist.
-  const indexPath = join(webRoot, "index.html");
+/**
+ * Serve one built interface under `base`. index.html is read again when the file changes: a
+ * rebuild emits new hashed asset names, and the previous copy would point the browser at
+ * files that no longer exist.
+ */
+function serveApp(base: "" | "/next", dir: string): void {
+  const root = join(import.meta.dirname, "..", "..", "dist", dir);
+  if (!existsSync(join(root, "index.html"))) {
+    const missing = "UI not built. Run `npm run build`, or use `npm run dev` for the Vite dev server.";
+    app.get(base || "/", (c) => c.text(missing));
+    return;
+  }
+  const indexPath = join(root, "index.html");
   let indexHtml = readFileSync(indexPath, "utf8");
   let indexMtime = statSync(indexPath).mtimeMs;
   const currentIndex = (): string => {
@@ -160,23 +172,25 @@ if (existsSync(webRoot)) {
     }
     return indexHtml;
   };
-  // serveStatic resolves its root against process.cwd(), while webRoot is module-relative;
+  // serveStatic resolves its root against process.cwd(), while `root` is module-relative;
   // deriving one from the other keeps assets loading when started from another directory.
-  const staticRoot = relative(process.cwd(), webRoot) || ".";
-  app.use("/assets/*", serveStatic({ root: staticRoot }));
-  // An unknown /api path must not return the SPA — the client would parse HTML as JSON.
-  app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
-  // The SPA catch-all must not answer requests for files. A browser asking for
-  // /favicon.ico or a stale /assets/* hash should get a 404, not a page of HTML with a
-  // 200 — which it would then try to parse as an image or a script.
-  app.get("*", (c) => {
+  app.use(`${base}/assets/*`, serveStatic({ root: relative(process.cwd(), root) || ".", rewriteRequestPath: (path) => path.slice(base.length) }));
+  // This must not answer requests for files. A browser asking for /favicon.ico or a stale
+  // /assets/* hash should get a 404, not a page of HTML with a 200, which it would then try
+  // to parse as an image or a script.
+  const page = (c: Context): Response => {
     const path = new URL(c.req.url).pathname;
     if (/\.[a-z0-9]{2,5}$/i.test(path)) return c.json({ error: "not found" }, 404);
     return c.html(currentIndex());
-  });
-} else {
-  app.get("/", (c) => c.text("UI not built. Run `npm run build`, or use `npm run dev` for the Vite dev server."));
+  };
+  if (base) app.get(base, page);
+  app.get(`${base}/*`, page);
 }
+
+// An unknown /api path must not return a page: the client would parse HTML as JSON.
+app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
+serveApp("/next", "next");
+serveApp("", "web");
 
 // Localhost only: there is no auth, and this serves your own prompt text.
 serve({ fetch: app.fetch, port: cfg.port, hostname: "127.0.0.1" }, (info) => {
@@ -185,6 +199,7 @@ serve({ fetch: app.fetch, port: cfg.port, hostname: "127.0.0.1" }, (info) => {
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
+    deep.close();
     db.close();
     process.exit(0);
   });
