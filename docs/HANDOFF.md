@@ -25,7 +25,7 @@ plan; those are the truth, not the surrounding prose.
   Vite + React + TanStack Table frontend, Recharts for standard charts, hand-rolled SVG
   for the timeline, chokidar for watching. Reasoning in `design.md` §3.
 - **Architecture**: one process; indexer → SQLite → Hono API → React SPA served from the
-  same origin; SSE for live updates. `design.md` §4.
+  same origin; SSE to signal index changes (the page waits for the reader, `design.md` §6.1). `design.md` §4.
 - **Metric definitions are pinned** in `design.md` §5. Do not invent your own — the
   whole point of that section is that this class of tool lies to you if the definitions
   drift.
