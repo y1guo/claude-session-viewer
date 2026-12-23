@@ -55,9 +55,24 @@ describe("an opened list", () => {
     expect(top - scroll + 4 + 20 * 40).toBe(300);
   });
 
-  it("moves away from an edge that leaves too few rows", () => {
-    expect(place({ top: 840, height: 40 }, 0, 4, 900)).toEqual({ top: 772, height: 120, scroll: 0 });
-    const { top, height, scroll } = place({ top: 20, height: 40 }, 39, 40, 900);
-    expect([top, height, scroll]).toEqual([8, 120, 40 * 40 + 8 - 120]);
+  it("opens downward when the top of the window would squeeze it", () => {
+    const { top, height, scroll } = place({ top: 200, height: 40 }, 19, 20, 900);
+    expect([top, top + height]).toEqual([244, 892]);
+    expect(scroll).toBe(20 * 40 + 8 - height);
+  });
+
+  it("opens upward when only that side has the room", () => {
+    expect(place({ top: 840, height: 40 }, 0, 4, 900)).toEqual({ top: 668, height: 168, scroll: 0 });
+  });
+
+  it("stays in the window, tall enough and with the chosen row in sight, from any place", () => {
+    for (const screen of [300, 500, 900]) for (const count of [2, 9, 40]) for (let chosen = 0; chosen < count; chosen++) for (let y = 0; y <= screen - 40; y += 20) {
+      const { top, height, scroll } = place({ top: y, height: 40 }, chosen, count, screen);
+      const row = 4 + chosen * 40 - scroll;
+      expect(top).toBeGreaterThanOrEqual(8);
+      expect(top + height).toBeLessThanOrEqual(screen - 8);
+      expect(height).toBeGreaterThanOrEqual(Math.min(count * 40 + 8, 120, screen - 16));
+      expect(row >= 0 && row + 40 <= height).toBe(true);
+    }
   });
 });
