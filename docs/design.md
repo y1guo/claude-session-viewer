@@ -1193,3 +1193,14 @@ about 1 s to the end.
 - Nothing that answers the pointer has a transition: a highlight that eases in reads as lag.
   Transitions are for state that changes by a press.
 - Settings live in `localStorage`. "Viewed recently" does too (`next.opened`, ids only).
+
+### 13.6 Styles
+
+- A style is `data-look` on the root (`next.look`, set before the first paint), independent of
+  light and dark. `looks.tsx` and the script in `index.html` list them; each has one file in `src/next/looks/`.
+- The base tokens are declared on `:root, [data-look]` and each file is an
+  `@scope ([data-look="x"]) to ([data-look])`, so the live previews in the settings show their
+  own style inside a page that has another.
+- A scoped rule wins only at equal specificity: to override a base rule, match its selector.
+- `--round` scales the radii and `--aside` is the width of the sidebar.
+- Fonts are those on the computer, then the bundled Geist. Nothing is fetched.
