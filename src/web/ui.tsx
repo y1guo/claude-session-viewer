@@ -2,6 +2,7 @@ import { useContext, useState, type ReactNode } from "react";
 import type { LiveStatus, SessionRow } from "../shared/types.js";
 import { REFRESH_EVERY, RefreshContext } from "./api.js";
 import { clock, tokens } from "./format.js";
+import type { Choices } from "./tree.js";
 import { navigate } from "./url.js";
 
 const ICONS = {
@@ -31,7 +32,7 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }): JS
   );
 }
 
-const STATUS_LABEL: Record<LiveStatus, string> = {
+export const STATUS_LABEL: Record<LiveStatus, string> = {
   busy: "Working",
   idle: "Waiting for you",
   running: "Running unattended",
@@ -64,18 +65,6 @@ export function Context({ peak, limit }: { peak: number; limit: number }): JSX.E
   );
 }
 
-function Segmented<T extends string>({ label, options, value, onChange }: { label: string; options: readonly T[]; value: T; onChange: (v: T) => void }): JSX.Element {
-  return (
-    <div className="segmented" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button key={o} aria-pressed={o === value} onClick={() => onChange(o)}>
-          {o}
-        </button>
-      ))}
-    </div>
-  );
-}
-
 const DAY = 86_400_000;
 const RANGE_MS: Record<string, number | null> = { "6h": DAY / 4, "24h": DAY, "3d": 3 * DAY, "7d": 7 * DAY, "30d": 30 * DAY, "90d": 90 * DAY, All: null };
 
@@ -90,16 +79,27 @@ export function rangeStart(range: string): number | null {
 }
 
 export function RangePicker<T extends string>({ options, value }: { options: readonly T[]; value: T }): JSX.Element {
-  return <Segmented label="Time range" options={options} value={value} onChange={(range) => navigate({ range })} />;
+  return (
+    <div className="segmented" role="group" aria-label="Time range">
+      {options.map((range) => (
+        <button key={range} aria-pressed={range === value} onClick={() => navigate({ range })}>
+          {range}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 /** Refresh by hand, or pick how often the page does it. The dot says there is something new. */
 function RefreshControl(): JSX.Element | null {
   const refresh = useContext(RefreshContext);
   if (!refresh) return null;
-  const { tick, now, at, pending, every, setEvery } = refresh;
+  const { tick, now, at, pending, failed, down, every, setEvery } = refresh;
   const news = pending ? "New activity. " : "";
   return (
+    <>
+    {/* Always there, so a screen reader announces the change. */}
+    <span className="down" role="status">{down ? "Viewer not responding" : failed ? "Refresh failed" : ""}</span>
     <div className="refresh">
       <button onClick={now} aria-label={`${news}Refresh`} title={`${news}Last refreshed at ${clock(at)}`}>
         <Icon key={tick} name="refresh" size={15} />
@@ -111,6 +111,7 @@ function RefreshControl(): JSX.Element | null {
         ))}
       </select>
     </div>
+    </>
   );
 }
 
@@ -136,7 +137,7 @@ export function Failed({ message, retry }: { message: string; retry: () => void 
   return (
     <div className="empty" role="alert">
       <strong>Could not load this</strong>
-      <p>{message}. Check that the viewer is still running.</p>
+      <p>{message}</p>
       <button className="button" onClick={retry}>
         Try again
       </button>
@@ -146,9 +147,10 @@ export function Failed({ message, retry }: { message: string; retry: () => void 
 
 export function Skeleton(): JSX.Element {
   return (
-    <div className="skeleton" aria-label="Loading">
+    <div className="skeleton" role="status">
+      <span className="sr">Loading</span>
       {Array.from({ length: 9 }, (_, i) => (
-        <span key={i} style={{ width: `${72 - ((i * 17) % 40)}%` }} />
+        <i key={i} style={{ width: `${72 - ((i * 17) % 40)}%` }} />
       ))}
     </div>
   );
@@ -164,14 +166,29 @@ export function originOf(r: SessionRow): string {
   return r.entrypoint ? `Opened in ${r.entrypoint}` : "Origin not recorded";
 }
 
-/** Which branches the reader opened or closed, against each view's own default. */
-export function useToggled(): [ReadonlySet<string>, (id: string) => void] {
-  const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
-  const toggle = (id: string): void =>
-    setToggled((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
-  return [toggled, toggle];
+/** Which branches the reader opened or closed. Kept as choices, since a default can change. */
+export function useChoices(): [Choices, (id: string, open: boolean) => void] {
+  const [choices, setChoices] = useState<Choices>(new Map());
+  const choose = (id: string, open: boolean): void => setChoices((prev) => new Map(prev).set(id, open));
+  return [choices, choose];
+}
+
+/** Asks the map to bring the selected session into view again. */
+export const SHOW_IN_MAP = "showinmap";
+
+/** The key press belongs to a text field, or to an input method editor. */
+export const isTyping = (e: KeyboardEvent): boolean =>
+  e.isComposing || (e.target instanceof HTMLElement && e.target.closest("input:not([type=checkbox]), textarea") !== null);
+
+/** Move focus between the `selector` elements inside `e.currentTarget` with the arrow keys. */
+export function walk(e: React.KeyboardEvent, selector: string, back: string[], ahead: string[]): void {
+  // With a modifier these are the browser's own shortcuts, such as Back.
+  if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  const step = ahead.includes(e.key) ? 1 : back.includes(e.key) ? -1 : 0;
+  if (!step) return;
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement | SVGElement>(selector)];
+  const at = all.indexOf(document.activeElement as HTMLElement);
+  if (at < 0) return;
+  e.preventDefault();
+  all[at + step]?.focus();
 }

@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { SessionRow } from "../../shared/types.js";
 import { fetchSessions, useLoad } from "../api.js";
 import { absolute, clock, duration, plural, relative, tokens, usd } from "../format.js";
-import { buildForest, dayLabel, familyIsOpen, foldRepeats, isOpen, sections, type Item, type TreeNode } from "../tree.js";
-import { Context, Failed, Icon, Page, pickRange, RangePicker, rangeStart, Skeleton, Status, useToggled } from "../ui.js";
+import { buildForest, dayLabel, familyIsOpen, foldRepeats, isOpen, sections, type Choices, type Item, type TreeNode } from "../tree.js";
+import { Context, Failed, Icon, Page, pickRange, RangePicker, rangeStart, Skeleton, Status, useChoices, walk } from "../ui.js";
 import { DEFAULTS, follow, navigate, toUrl, type UrlState } from "../url.js";
 
 const RANGES = ["24h", "7d", "30d", "All"] as const;
@@ -36,8 +36,8 @@ const EXTRA: Record<string, (r: SessionRow) => string> = {
 interface ListProps {
   url: UrlState;
   showCost: boolean;
-  toggled: ReadonlySet<string>;
-  toggle: (id: string) => void;
+  choices: Choices;
+  choose: (id: string, open: boolean) => void;
   /** Label of the day section being drawn; empty where rows are not grouped by day. */
   day: string;
 }
@@ -47,29 +47,31 @@ function when(ts: number | null, day: string): string {
   return ts && dayLabel(ts, Date.now()) === day ? clock(ts) : absolute(ts);
 }
 
-function Row({ row, depth, list, outside = false, flat = false, fold }: {
+function Row({ row, depth, list, outside = false, flat = false, top = flat, fold }: {
   row: SessionRow;
   depth: number;
   list: ListProps;
   outside?: boolean;
   flat?: boolean;
+  /** Not drawn under the session that started it. */
+  top?: boolean;
   fold?: { open: boolean; label: string };
 }): JSX.Element {
-  const { url, showCost, toggle } = list;
+  const { url, showCost, choose } = list;
   const extra = flat ? EXTRA[url.sort] : undefined;
   return (
     <div className={`row${url.session === row.sessionId ? " selected" : ""}${outside ? " outside" : ""}`} style={{ "--depth": depth } as React.CSSProperties}>
       <a href={toUrl({ ...url, session: row.sessionId })} onClick={(e) => follow(e, { session: row.sessionId })} data-row aria-current={url.session === row.sessionId || undefined}>
         <span className="row-name">
           <Status live={row.live} />
-          <span className="row-title" title={row.title ?? undefined}>{row.title}</span>
+          <span className="row-title" title={row.title}>{row.title}</span>
         </span>
         <span className="row-context">
           <span title={row.cwd ?? undefined}>{row.projectGroup}</span>
           {row.project && <span className="project">{row.project.name}</span>}
           {row.rollup.agentCount > 0 && <span>{plural(row.rollup.agentCount, "subagent")}</span>}
-          {flat && row.parentId && <span>started by another session</span>}
-          {outside && <span>outside this filter</span>}
+          {top && row.parentId && <span>started by another session</span>}
+          {outside && <span>shown for what it started</span>}
         </span>
         <span className="cell c-active"><span className="sr">Active time </span>{duration(row.activeSeconds)}</span>
         <span className="cell c-peak"><span className="sr">Peak context </span><Context peak={row.peakContext} limit={row.contextLimit} /></span>
@@ -84,7 +86,7 @@ function Row({ row, depth, list, outside = false, flat = false, fold }: {
         </span>
       </a>
       {fold && (
-        <button className="fold" aria-expanded={fold.open} onClick={() => toggle(row.sessionId)}>
+        <button className="fold" aria-expanded={fold.open} onClick={() => choose(row.sessionId, !fold.open)}>
           <Icon name="chevron" size={12} />
           {fold.label}
         </button>
@@ -94,12 +96,13 @@ function Row({ row, depth, list, outside = false, flat = false, fold }: {
 }
 
 function Family({ node, depth, list }: { node: TreeNode; depth: number; list: ListProps }): JSX.Element {
-  const items = foldRepeats(node.children);
   const id = node.row.sessionId;
-  const openByDefault = items.length <= AUTO_EXPAND || node.outside;
-  const open = items.length > 0 && openByDefault !== list.toggled.has(id);
+  const items = foldRepeats(node.children, id);
+  const open = items.length > 0 && (list.choices.get(id) ?? (items.length <= AUTO_EXPAND || node.outside));
   // A closed family must not hide that something inside it is still going.
   const working = !open && node.children.some(familyIsOpen);
+  const here = node.children.length;
+  const total = Math.max(node.row.startedCount, here);
   return (
     <li>
       <Row
@@ -107,7 +110,8 @@ function Family({ node, depth, list }: { node: TreeNode; depth: number; list: Li
         depth={depth}
         list={list}
         outside={node.outside}
-        fold={items.length ? { open, label: `Started ${plural(node.children.length, "session")}${working ? ", some still open" : ""}` } : undefined}
+        top={depth === 0}
+        fold={items.length ? { open, label: `Started ${plural(total, "session")}${here < total ? `, ${here} in this view` : ""}${working ? ", some still open" : ""}` } : undefined}
       />
       {open && <Items items={items} depth={depth + 1} list={list} />}
     </li>
@@ -119,13 +123,13 @@ function Items({ items, depth, list }: { items: Item[]; depth: number; list: Lis
     <ul>
       {items.map((it) => {
         if (it.kind === "one") return <Family key={it.node.row.sessionId} node={it.node} depth={depth} list={list} />;
-        const open = list.toggled.has(it.key);
+        const open = list.choices.get(it.key) ?? false;
         const rows = it.nodes.map((n) => n.row);
         const costs = rows.map((r) => r.rollup.costUsd).filter((c): c is number => c !== null);
         return (
           <li key={it.key}>
             <div className="row" style={{ "--depth": depth } as React.CSSProperties}>
-              <button className="run-head" aria-expanded={open} onClick={() => list.toggle(it.key)} data-row>
+              <button className="run-head" aria-expanded={open} onClick={() => list.choose(it.key, !open)} data-row>
                 <span className="row-name">
                   <span className="row-title">{it.title}</span>
                   <span className="count">{rows.length}</span>
@@ -142,7 +146,7 @@ function Items({ items, depth, list }: { items: Item[]; depth: number; list: Lis
             </div>
             {open && (
               <ul>
-                {it.nodes.map((n) => <li key={n.row.sessionId}><Row row={n.row} depth={depth + 1} list={list} /></li>)}
+                {it.nodes.map((n) => <li key={n.row.sessionId}><Row row={n.row} depth={depth + 1} list={list} top={depth === 0} /></li>)}
               </ul>
             )}
           </li>
@@ -167,8 +171,8 @@ export default function Sessions({ url, showCost, open, tick }: { url: UrlState;
     tick,
   );
 
-  const [toggled, toggle] = useToggled();
-  const list: ListProps = { url: { ...url, sort }, showCost, toggled, toggle, day: "" };
+  const [choices, choose] = useChoices();
+  const list: ListProps = { url: { ...url, sort }, showCost, choices, choose, day: "" };
 
   const days = useMemo(() => {
     if (!data || !byTime) return [];
@@ -179,16 +183,7 @@ export default function Sessions({ url, showCost, open, tick }: { url: UrlState;
   }, [data, byTime, open, url.q, url.group]);
 
   // Arrow keys walk the rows, so the list can be read without the mouse.
-  const listRef = useRef<HTMLDivElement>(null);
-  const onKeyDown = (e: React.KeyboardEvent): void => {
-    const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
-    if (!step) return;
-    const rows = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [])];
-    const at = rows.indexOf(document.activeElement as HTMLElement);
-    if (at < 0) return;
-    e.preventDefault();
-    rows[at + step]?.focus();
-  };
+  const onKeyDown = (e: React.KeyboardEvent): void => walk(e, "[data-row]", ["ArrowUp"], ["ArrowDown"]);
 
   const [q, setQ] = useState(url.q);
   useEffect(() => setQ(url.q), [url.q]);
@@ -235,7 +230,7 @@ export default function Sessions({ url, showCost, open, tick }: { url: UrlState;
       {error && !data && <Failed message={error} retry={retry} />}
       {!error && !data && <Skeleton />}
       {data && (
-        <div className={`list${stale ? " stale" : ""}${showCost ? "" : " no-cost"}`} ref={listRef} onKeyDown={onKeyDown}>
+        <div className={`list${stale ? " stale" : ""}${showCost ? "" : " no-cost"}`} onKeyDown={onKeyDown}>
           <div className="list-head">
             <span />
             {head("active", "c-active")}
@@ -247,7 +242,7 @@ export default function Sessions({ url, showCost, open, tick }: { url: UrlState;
             ? days.map((s) => (
                 <section key={s.key} aria-label={s.label}>
                   <h2>{s.label}</h2>
-                  <Items items={foldRepeats(s.nodes)} depth={0} list={{ ...list, day: s.label }} />
+                  <Items items={foldRepeats(s.nodes, s.key)} depth={0} list={{ ...list, day: s.label }} />
                 </section>
               ))
             : data.sessions.map((r) => <Row key={r.sessionId} row={r} depth={0} list={list} flat />)}

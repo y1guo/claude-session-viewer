@@ -5,7 +5,7 @@ import { fetchSession, useLoad } from "./api.js";
 import { useTooltip } from "./charts.js";
 import { absolute, duration, plural, tokens, usd } from "./format.js";
 import { buildForest, foldRepeats } from "./tree.js";
-import { Context, Failed, Icon, originOf, Skeleton, Status } from "./ui.js";
+import { Context, Failed, Icon, isTyping, originOf, SHOW_IN_MAP, Skeleton, Status } from "./ui.js";
 import { follow, navigate, toUrl, type UrlState } from "./url.js";
 
 /**
@@ -270,17 +270,21 @@ function SpendByModel({ data, showCost }: { data: SessionDetailResponse; showCos
 }
 
 function CopyButton({ text, children }: { text: string; children: ReactNode }): JSX.Element {
-  const [copied, setCopied] = useState(false);
+  const [result, setResult] = useState<"Copied" | "Could not copy" | null>(null);
   useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1500);
+    if (!result) return;
+    const timer = window.setTimeout(() => setResult(null), 1500);
     return () => window.clearTimeout(timer);
-  }, [copied]);
+  }, [result]);
+  const copy = (): void => void navigator.clipboard.writeText(text).then(() => setResult("Copied"), () => setResult("Could not copy"));
   return (
-    <button className="button" title={text} onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}>
-      <Icon name={copied ? "check" : "copy"} size={14} />
-      {copied ? "Copied" : children}
-    </button>
+    <>
+      <button className="button" title={text} onClick={copy}>
+        <Icon name={result === "Copied" ? "check" : "copy"} size={14} />
+        {result ?? children}
+      </button>
+      <span className="sr" role="status">{result}</span>
+    </>
   );
 }
 
@@ -296,6 +300,12 @@ function Relative({ row, url }: { row: SessionRow; url: UrlState }): JSX.Element
   );
 }
 
+function showInMap(): void {
+  navigate({ view: "map", group: "", range: "All" });
+  // The address may be the same as before, and the map may have been scrolled since.
+  window.dispatchEvent(new Event(SHOW_IN_MAP));
+}
+
 /** Who started this session, and what it started in turn. */
 function Lineage({ data, url }: { data: SessionDetailResponse; url: UrlState }): JSX.Element {
   const { session: s, parent, children } = data;
@@ -305,7 +315,7 @@ function Lineage({ data, url }: { data: SessionDetailResponse; url: UrlState }):
     <section>
       <div className="section-head">
         <h3>Relationships</h3>
-        {linked && <button className="link" onClick={() => navigate({ view: "map", group: "", range: "All" })}>Show in map</button>}
+        {linked && <button className="link" onClick={showInMap}>Show in map</button>}
       </div>
       <dl className="lineage">
         <dt>Origin</dt>
@@ -317,7 +327,7 @@ function Lineage({ data, url }: { data: SessionDetailResponse; url: UrlState }):
           <>
             <dt>Started</dt>
             <dd>
-              {foldRepeats(buildForest(children.map((c) => ({ ...c, parentId: null })))).map((it) =>
+              {foldRepeats(buildForest(children)).map((it) =>
                 it.kind === "one" ? (
                   <Relative key={it.node.row.sessionId} row={it.node.row} url={url} />
                 ) : (
@@ -358,7 +368,7 @@ export function Detail({ id, url, showCost, tick }: { id: string; url: UrlState;
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       // The jump box closes itself first.
-      if (e.key === "Escape" && !document.querySelector("dialog[open]")) close();
+      if (e.key === "Escape" && !isTyping(e) && !document.querySelector("dialog[open]")) close();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

@@ -115,8 +115,8 @@ function Charts({ data, showCost, stale }: { data: StatsResponse; showCost: bool
           <button className="link" onClick={() => setShowTable((v) => !v)}>{showTable ? "Show charts" : "Show numbers"}</button>
         </div>
         <p className="panel-sub">
-          Tokens read back from cache, plus what it cost to write that cache. This is the bulk of the
-          volume and about a tenth of the price of fresh input.
+          Tokens read back from cache, plus what it cost to write that cache. Reads cost far less
+          than fresh input; writes cost more.
         </p>
         {legendFor(contextSeries)}
         {!showTable && <StackedColumns labels={labels} series={contextSeries} format={tokens} />}
@@ -125,8 +125,7 @@ function Charts({ data, showCost, stale }: { data: StatsResponse; showCost: bool
       <section className="panel">
         <h3>New tokens</h3>
         <p className="panel-sub">
-          What was actually generated and freshly read — a fraction of the volume above, and most of the
-          cost. It has its own chart because one scale would hide it.
+          What was generated and freshly read. It has its own chart because one scale would hide it.
         </p>
         {legendFor(workSeries)}
         {!showTable && <StackedColumns labels={labels} series={workSeries} format={tokens} />}

@@ -3,7 +3,7 @@ import type { LiveStatus, TimelineSession } from "../../shared/types.js";
 import { fetchTimeline, useLoad } from "../api.js";
 import { useTooltip } from "../charts.js";
 import { duration, plural, tokens, usd } from "../format.js";
-import { Failed, Page, pickRange, RangePicker, rangeStart, Skeleton } from "../ui.js";
+import { Failed, Page, pickRange, RangePicker, rangeStart, Skeleton, STATUS_LABEL, walk } from "../ui.js";
 import { navigate, type UrlState } from "../url.js";
 
 const RANGES = ["6h", "24h", "3d", "7d", "30d"] as const;
@@ -117,12 +117,15 @@ export default function Timeline({ url, showCost, tick }: { url: UrlState; showC
     return { rows, height: Math.max(120, y + 10), x, plotW, span };
   }, [data, width]);
 
+  // One Tab stop for all the bars, since there can be hundreds: where the reader last was.
+  const [lastBar, setLastBar] = useState("");
+  const tabStop = [lastBar, url.session].find((id) => data?.sessions.some((s) => s.sessionId === id)) ?? layout?.rows[0]?.lanes[0]?.sessions[0]?.sessionId;
   const ticks = data ? tickMarks(data.from, data.to) : [];
 
   return (
     <Page
       title="Timeline"
-      note={data ? `${plural(data.sessions.length, "session")}${data.omitted > 0 ? `, ${data.omitted} older ones not drawn` : ""}` : "\u00a0"}
+      note={data ? `${plural(data.sessions.length, "session")}${data.omitted > 0 ? `, ${data.omitted} older ones not drawn` : ""}${showCost ? ". Costs use API list prices, not your bill." : ""}` : "\u00a0"}
       tools={<RangePicker options={RANGES} value={range} />}
     >
       <div ref={boxRef} className={`timeline-box${stale ? " stale" : ""}`}>
@@ -141,7 +144,8 @@ export default function Timeline({ url, showCost, tick }: { url: UrlState; showC
         className="chart timeline"
         viewBox={`0 0 ${width} ${layout.height + 22}`}
         role="group"
-        aria-label="Sessions over time, grouped by folder"
+        aria-label="Sessions over time, grouped by folder. Arrow keys move between them."
+        onKeyDown={(e) => walk(e, ".session-bar", ["ArrowLeft", "ArrowUp"], ["ArrowRight", "ArrowDown"])}
       >
         {ticks.map((t) => (
           <g key={t.at}>
@@ -166,13 +170,15 @@ export default function Timeline({ url, showCost, tick }: { url: UrlState; showC
                 const x0 = layout.x(s.startedAt);
                 const w = Math.max(MIN_BAR_PX, layout.x(s.endedAt) - x0);
                 const clippedStart = s.startedAt < data.from;
+                const lasted = duration(Math.round((s.endedAt - s.startedAt) / 1000));
                 const rows = [
+                  ...(s.live === "ended" ? [] : [{ label: "Status", value: STATUS_LABEL[s.live] }]),
                   { label: "Folder", value: s.projectGroup },
-                  { label: "Duration", value: duration(Math.round((s.endedAt - s.startedAt) / 1000)) },
+                  { label: "Duration", value: lasted },
                   { label: "API calls", value: s.apiCalls.toLocaleString() },
                   { label: "Peak context", value: tokens(s.peakContext) },
                   ...(s.agents.length ? [{ label: "Subagents", value: String(s.agents.length) }] : []),
-                  ...(showCost && s.costUsd !== null ? [{ label: "Est. cost", value: usd(s.costUsd) }] : []),
+                  ...(showCost && s.costUsd !== null ? [{ label: s.agents.length ? "Est. cost with subagents" : "Est. cost", value: usd(s.costUsd) }] : []),
                 ];
                 return (
                   <g key={s.sessionId}>
@@ -185,9 +191,9 @@ export default function Timeline({ url, showCost, tick }: { url: UrlState; showC
                       rx={3}
                       fill={`var(${STATUS_VAR[s.live]})`}
                       opacity={clippedStart ? 0.75 : 1}
-                      tabIndex={0}
+                      tabIndex={s.sessionId === tabStop ? 0 : -1}
                       role="button"
-                      aria-label={`${s.title}, ${rows[1]!.value}`}
+                      aria-label={[s.title, lasted, s.live === "ended" ? "" : STATUS_LABEL[s.live]].filter(Boolean).join(", ")}
                       aria-current={url.session === s.sessionId || undefined}
                       onClick={() => navigate({ session: s.sessionId })}
                       onKeyDown={(e) => {
@@ -197,6 +203,7 @@ export default function Timeline({ url, showCost, tick }: { url: UrlState; showC
                       }}
                       onMouseMove={(e) => show(e, s.title, rows)}
                       onFocus={(e) => {
+                        setLastBar(s.sessionId);
                         const r = e.currentTarget.getBoundingClientRect();
                         show({ clientX: r.left, clientY: r.top }, s.title, rows);
                       }}

@@ -30,7 +30,7 @@ export default function Palette({ config, onClose }: { config: UiConfig; onClose
   const entries = useMemo<Entry[]>(() => {
     const has = (s: string): boolean => s.toLowerCase().includes(q.toLowerCase());
     const found = (data?.sessions ?? []).map((row): Entry => ({
-      key: row.sessionId, label: row.title ?? row.sessionId, note: `${row.projectGroup} · ${relative(row.lastActivityAt)}`, icon: "sessions", row, go: { session: row.sessionId },
+      key: row.sessionId, label: row.title, note: `${row.projectGroup} · ${relative(row.lastActivityAt)}`, icon: "sessions", row, go: { session: row.sessionId },
     }));
     if (!q) return found;
     const views = VIEWS.filter((v) => has(VIEW_LABEL[v])).map((view): Entry => ({ key: view, label: VIEW_LABEL[view], note: "View", icon: view, go: { view, session: "" } }));
@@ -92,8 +92,8 @@ export default function Palette({ config, onClose }: { config: UiConfig; onClose
               <span className="muted">{e.note}</span>
             </li>
           ))}
-          {entries.length === 0 && <li className="muted palette-none">{error ?? (data ? "Nothing matches" : "Loading")}</li>}
         </ul>
+        <p className="palette-none" role="status">{entries.length > 0 ? "" : error ?? (data ? "Nothing matches" : "Loading")}</p>
       </div>
     </dialog>
   );

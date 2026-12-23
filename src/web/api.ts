@@ -10,8 +10,11 @@ async function get<T>(path: string, params: Params = {}): Promise<T> {
     if (v !== null && v !== undefined && v !== "") p.set(k, String(v));
   }
   const query = p.toString();
-  const res = await fetch(`/api/${path}${query ? `?${query}` : ""}`);
-  if (!res.ok) throw new Error(res.status === 404 ? "Not found in the index" : `The server answered ${res.status}`);
+  const res = await fetch(`/api/${path}${query ? `?${query}` : ""}`).catch(() => {
+    throw new Error("The viewer is not responding. Check that it is still running.");
+  });
+  if (res.status === 404) throw new Error("This is not in the index. Its transcript may have been deleted from this computer.");
+  if (!res.ok) throw new Error(`The viewer answered with error ${res.status}.`);
   return (await res.json()) as T;
 }
 
@@ -24,6 +27,8 @@ export const fetchConfig = (): Promise<UiConfig> => get("config");
 
 const REFRESH_FAILED = "refreshfailed";
 const RECONNECT_MS = 3000;
+/** Requests under way anywhere on the page. */
+let loading = 0;
 
 interface Loaded<T> {
   data: T | null;
@@ -42,7 +47,9 @@ export function useLoad<T>(key: string, load: () => Promise<T>, tick = 0): Loade
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let current = true;
+    loading++;
     load()
+      .finally(() => loading--)
       .then((data) => current && setState({ key, data, error: null }))
       .catch((e: unknown) => {
         if (!current) return;
@@ -67,7 +74,7 @@ export interface Refresh {
   /** Goes up by one each time everything on screen should load again. */
   tick: number;
   now: () => void;
-  /** When everything on screen last loaded together; one panel may be newer. */
+  /** When everything on screen last loaded together, not counting a refresh that failed. */
   at: number;
   /** The index has changed since then. */
   pending: boolean;
@@ -79,6 +86,20 @@ export interface Refresh {
   setEvery: (seconds: number) => void;
 }
 
+interface LoadState {
+  scope: string;
+  tick: number;
+  at: number;
+  pending: boolean;
+  /** What a failed refresh goes back to. */
+  before: { at: number; pending: boolean };
+}
+
+/** While a refresh is still under way its own time is not proven, so the one before it stays. */
+const nextLoad = (l: LoadState, scope: string): LoadState => ({
+  scope, tick: l.tick + 1, at: Date.now(), pending: false, before: loading > 0 ? l.before : { at: l.at, pending: l.pending },
+});
+
 export const RefreshContext = createContext<Refresh | null>(null);
 
 /**
@@ -87,20 +108,17 @@ export const RefreshContext = createContext<Refresh | null>(null);
  * something new. A new `scope` replaces what is on screen anyway, so it loads everything again.
  */
 export function useRefresh(scope: string): Refresh {
-  const [load, setLoad] = useState(() => ({ scope, tick: 0, at: Date.now() }));
-  const [pending, setPending] = useState(false);
+  const [load, setLoad] = useState<LoadState>(() => ({ scope, tick: 0, at: Date.now(), pending: false, before: { at: Date.now(), pending: false } }));
   const [failed, setFailed] = useState(false);
   const [down, setDown] = useState(false);
   const [every, setEvery] = useState<number>(() => REFRESH_EVERY.find((s) => String(s) === localStorage.getItem("refresh")) ?? 0);
 
   const now = useCallback(() => {
-    setLoad((l) => ({ ...l, tick: l.tick + 1, at: Date.now() }));
-    setPending(false);
+    setLoad((l) => nextLoad(l, l.scope));
     setFailed(false);
   }, []);
   if (load.scope !== scope) {
-    setLoad({ scope, tick: load.tick + 1, at: Date.now() });
-    setPending(false);
+    setLoad(nextLoad(load, scope));
     setFailed(false);
   }
 
@@ -108,13 +126,14 @@ export function useRefresh(scope: string): Refresh {
     let source: EventSource;
     let timer: number | undefined;
     let lost = false;
+    const setPending = (): void => setLoad((l) => ({ ...l, pending: true }));
     const connect = (): void => {
       source = new EventSource("/api/events");
-      source.addEventListener("reindexed", () => setPending(true));
+      source.addEventListener("reindexed", setPending);
       source.onopen = () => {
         setDown(false);
         // Changes made while disconnected were never announced.
-        if (lost) setPending(true);
+        if (lost) setPending();
         lost = false;
       };
       source.onerror = () => {
@@ -124,7 +143,10 @@ export function useRefresh(scope: string): Refresh {
         if (source.readyState === EventSource.CLOSED) timer = window.setTimeout(connect, RECONNECT_MS);
       };
     };
-    const onFailed = (): void => setFailed(true);
+    const onFailed = (): void => {
+      setFailed(true);
+      setLoad((l) => ({ ...l, at: l.before.at, pending: l.pending || l.before.pending }));
+    };
     connect();
     window.addEventListener(REFRESH_FAILED, onFailed);
     return () => {
@@ -141,5 +163,5 @@ export function useRefresh(scope: string): Refresh {
     return () => window.clearInterval(timer);
   }, [every, now]);
 
-  return { tick: load.tick, now, at: load.at, pending, failed, down, every, setEvery };
+  return { tick: load.tick, now, at: load.at, pending: load.pending, failed, down, every, setEvery };
 }

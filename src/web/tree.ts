@@ -4,7 +4,7 @@ export const isOpen = (r: SessionRow): boolean => r.live === "busy" || r.live ==
 
 export interface TreeNode<R extends SessionRow = SessionRow> {
   row: R;
-  /** Shown only to place its children; the current filters do not match it. */
+  /** Shown only to place its children; it is not among the rows that were asked for. */
   outside: boolean;
   children: TreeNode<R>[];
   /** Newest activity anywhere in the family, so a parent moves with the work it started. */
@@ -48,10 +48,13 @@ export const familyIsOpen = (n: TreeNode): boolean => isOpen(n.row) || n.childre
 
 const FOLD_AT = 3;
 
-/** Fold siblings with the same name and folder. Anything open or with a family stays visible. */
-export function foldRepeats<R extends SessionRow>(nodes: TreeNode<R>[]): Item<R>[] {
+/**
+ * Fold siblings with the same name and folder. Anything open or with a family stays visible.
+ * `scope` tells runs with the same name in different places apart.
+ */
+export function foldRepeats<R extends SessionRow>(nodes: TreeNode<R>[], scope = ""): Item<R>[] {
   const keyOf = (n: TreeNode<R>): string | null =>
-    n.children.length || isOpen(n.row) ? null : `${n.row.projectGroup}\n${(n.row.title ?? "").toLowerCase()}`;
+    n.children.length || isOpen(n.row) ? null : `${n.row.projectGroup}\n${n.row.title.toLowerCase()}`;
   const groups = new Map<string, TreeNode<R>[]>();
   for (const n of nodes) {
     const key = keyOf(n);
@@ -65,7 +68,7 @@ export function foldRepeats<R extends SessionRow>(nodes: TreeNode<R>[]): Item<R>
     if (key === null || same.length < FOLD_AT) out.push({ kind: "one", node });
     else if (!placed.has(key)) {
       placed.add(key);
-      out.push({ kind: "run", key: `${same[0]!.row.sessionId}+`, title: node.row.title ?? "", nodes: same });
+      out.push({ kind: "run", key: `${scope}\n${key}`, title: node.row.title, nodes: same });
     }
   }
   return out;
@@ -113,6 +116,7 @@ export type MapNode = {
   folded: boolean;
 } & (
   | { kind: "project"; name: string }
+  | { kind: "missing" }
   | { kind: "session"; row: LineageSession }
   | { kind: "run"; title: string }
   | { kind: "agents"; count: number; types: string }
@@ -143,6 +147,7 @@ function agentNodes(session: LineageSession): MapNode[] {
 /**
  * One tree per family. A project's threads hang under one node for the project, because the
  * coordinator that started them runs in the cloud and has no transcript of its own here.
+ * Sessions whose recorded parent has no transcript here hang under a stand-in for it.
  */
 export function buildMap(sessions: LineageSession[], includeAgentOnly: boolean): MapNode[] {
   const byStart = [...sessions].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0));
@@ -150,41 +155,62 @@ export function buildMap(sessions: LineageSession[], includeAgentOnly: boolean):
     id: n.row.sessionId,
     kind: "session",
     row: n.row,
-    children: [...agentNodes(n.row), ...items(n.children)],
+    children: [...agentNodes(n.row), ...items(n.children, n.row.sessionId)],
     folded: false,
   });
-  const items = (nodes: TreeNode<LineageSession>[]): MapNode[] =>
-    foldRepeats(nodes).map((it) =>
+  const items = (nodes: TreeNode<LineageSession>[], scope: string): MapNode[] =>
+    foldRepeats(nodes, scope).map((it) =>
       it.kind === "one" ? sessionNode(it.node) : { id: it.key, kind: "run", title: it.title, children: it.nodes.map(sessionNode), folded: true },
     );
 
   const projects = new Map<string, { name: string; nodes: TreeNode<LineageSession>[] }>();
+  const missing = new Map<string, TreeNode<LineageSession>[]>();
+  const known = new Set(sessions.map((s) => s.sessionId));
   const trees: { latest: number; node: MapNode }[] = [];
+  const latest = (nodes: TreeNode<LineageSession>[]): number => Math.max(...nodes.map((n) => n.latest));
   for (const root of buildForest(byStart)) {
-    const { project, coordinatorId } = root.row;
+    const { project, coordinatorId, parentId } = root.row;
     if (coordinatorId) {
       const id = project?.id ?? coordinatorId;
       const entry = projects.get(id) ?? { name: project?.name ?? "Unnamed project", nodes: [] };
       entry.nodes.push(root);
       projects.set(id, entry);
-    } else if (root.children.length || root.row.parentId || includeAgentOnly) {
+    } else if (parentId && !known.has(parentId)) {
+      missing.set(parentId, [...(missing.get(parentId) ?? []), root]);
+    } else if (root.children.length || parentId || includeAgentOnly) {
       trees.push({ latest: root.latest, node: sessionNode(root) });
     }
   }
   for (const [id, p] of projects) {
-    trees.push({ latest: Math.max(...p.nodes.map((n) => n.latest)), node: { id, kind: "project", name: p.name, children: items(p.nodes), folded: false } });
+    trees.push({ latest: latest(p.nodes), node: { id, kind: "project", name: p.name, children: items(p.nodes, id), folded: false } });
+  }
+  for (const [id, nodes] of missing) {
+    trees.push({ latest: latest(nodes), node: { id, kind: "missing", children: items(nodes, id), folded: false } });
   }
   return trees.sort((a, b) => b.latest - a.latest).map((t) => t.node);
 }
 
-/** Place one tree on a grid of columns (depth) and rows. `toggled` flips a node's default fold. */
-export function layoutTree(root: MapNode, toggled: ReadonlySet<string>): { placed: Placed[]; rows: number } {
+/** The nodes above a session, outermost first, or null when this tree does not hold it. */
+export function pathTo(node: MapNode, sessionId: string): MapNode[] | null {
+  if (node.kind === "session" && node.id === sessionId) return [];
+  for (const child of node.children) {
+    const rest = pathTo(child, sessionId);
+    if (rest) return [node, ...rest];
+  }
+  return null;
+}
+
+/** What the reader opened (true) or closed (false); anything else keeps its default. */
+export type Choices = ReadonlyMap<string, boolean>;
+
+/** Place one tree on a grid of columns (depth) and rows. */
+export function layoutTree(root: MapNode, choices: Choices): { placed: Placed[]; rows: number } {
   const placed: Placed[] = [];
   let next = 0;
   const place = (node: MapNode, parent: Placed | null, depth: number): void => {
     const me: Placed = { node, parent, depth, row: next };
     placed.push(me);
-    const shown = isFolded(node, toggled) ? [] : node.children;
+    const shown = isFolded(node, choices) ? [] : node.children;
     if (shown.length === 0) next++;
     for (const child of shown) place(child, me, depth + 1);
   };
@@ -192,4 +218,4 @@ export function layoutTree(root: MapNode, toggled: ReadonlySet<string>): { place
   return { placed, rows: next };
 }
 
-export const isFolded = (node: MapNode, toggled: ReadonlySet<string>): boolean => node.folded !== toggled.has(node.id);
+export const isFolded = (node: MapNode, choices: Choices): boolean => !(choices.get(node.id) ?? !node.folded);
