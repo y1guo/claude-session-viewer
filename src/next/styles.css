@@ -242,7 +242,7 @@ dialog { border: 0; padding: 0; background: var(--lift); color: var(--ink); box-
   .scope, .moment, .columns { grid-template-columns: minmax(0, 1fr); } .core { height: 350px; margin-top: 8px; } .set { grid-template-columns: minmax(0, 1fr); gap: 20px; } .set > aside.total { order: -1; position: static; }
 }
 @media (max-width: 1080px) {
-  .lane, .lanehead { grid-auto-columns: 78px; gap: 4px 14px; grid-template-columns: minmax(0, 1fr); } .lane .shape { grid-column: 1 / -1; grid-row: 2; height: 28px; } .lane { height: 91px; row-gap: 6px; align-content: center; } .lanehead .clock { grid-column: 1 / -1; grid-row: 2; } .lanehead .drawn { display: none; }
+  .lane, .lanehead { grid-auto-columns: 78px; gap: 4px 14px; grid-template-columns: minmax(0, 1fr); } .lane > *, .lanehead > * { grid-row: 1; } .lane .shape { grid-column: 1 / -1; grid-row: 2; height: 28px; } .lane { height: 91px; row-gap: 6px; align-content: center; } .lanehead .clock { grid-column: 1 / -1; grid-row: 2; } .lanehead .drawn { display: none; }
 }
 @media (max-width: 860px) {
   .app { display: block; } html { scrollbar-gutter: auto; }
