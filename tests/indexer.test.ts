@@ -326,4 +326,16 @@ describe("boilerplate detection", () => {
     expect(boilerplate.has("You are an automated agent.")).toBe(true);
     expect(boilerplate.has("Task 3")).toBe(false);
   });
+
+  it("keeps enriched titles when a schema change rebuilds the index", () => {
+    const sessionId = "sess-enriched";
+    writeFileSync(join(projectDir(), `${sessionId}.jsonl`), line(userTurn(sessionId, "2026-09-01T10:00:00.000Z", "hello")));
+    indexOnce(db, defaultConfig);
+    db.prepare("UPDATE session SET enriched_title = 'ABC-1 · Real title', enrich_key = 'k', enrich_attempted_at = 5").run();
+    db.pragma("user_version = 1");
+    db.close();
+    db = openDb(join(root, "index.db"));
+    indexOnce(db, defaultConfig);
+    expect(db.prepare("SELECT enriched_title AS t FROM session WHERE session_id = ?").get(sessionId)).toEqual({ t: "ABC-1 · Real title" });
+  });
 });

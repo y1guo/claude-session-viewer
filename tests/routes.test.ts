@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDb, type DB } from "../src/server/db.js";
 import { createRoutes } from "../src/server/routes.js";
-import type { SessionsResponse } from "../src/shared/types.js";
+import type { LineageResponse, SessionDetailResponse, SessionsResponse } from "../src/shared/types.js";
 
 let root: string;
 let db: DB;
@@ -72,5 +72,50 @@ describe("GET /api/sessions?q", () => {
     session("s-literal", { ai_title: "context at 100% of the window" });
     session("s-decoy", { ai_title: "context at 100 tokens" });
     expect(await search("100%")).toEqual(["s-literal"]);
+  });
+});
+
+describe("session relationships", () => {
+  const link = (id: string, fields: { parent?: string; coordinator?: string; at?: number }) => {
+    session(id, { ai_title: id });
+    db.prepare("UPDATE session SET parent_session_id = ?, coordinator_id = ?, last_activity_at = ? WHERE session_id = ?").run(
+      fields.parent ?? null, fields.coordinator ?? null, fields.at ?? 1000, id,
+    );
+  };
+  const get = async <T>(url: string): Promise<T> => (await (await app.request(url)).json()) as T;
+
+  beforeEach(() => {
+    link("root", { at: 10 });
+    link("child", { parent: "root", at: 20 });
+    link("grandchild", { parent: "child", at: 2000 });
+    link("sibling", { parent: "root", at: 20 });
+    link("thread", { coordinator: "session_01A", at: 2000 });
+    link("alone", { at: 2000 });
+  });
+
+  it("returns the filtered-out ancestors of each listed session", async () => {
+    const r = await get<SessionsResponse>("/api/sessions?q=grandchild");
+    expect(r.sessions.map((s) => s.sessionId)).toEqual(["grandchild"]);
+    expect(r.ancestors.map((s) => s.sessionId)).toEqual(["child", "root"]);
+  });
+
+  it("returns a session's parent and children", async () => {
+    const r = await get<SessionDetailResponse>("/api/sessions/child");
+    expect(r.parent?.sessionId).toBe("root");
+    expect(r.children.map((s) => s.sessionId)).toEqual(["grandchild"]);
+  });
+
+  it("completes the family of anything in range, and counts what has no link", async () => {
+    const r = await get<LineageResponse>("/api/lineage?from=1500");
+    expect(r.sessions.map((s) => s.sessionId).sort()).toEqual(["child", "grandchild", "root", "sibling", "thread"]);
+    expect(r.unlinked).toBe(1);
+  });
+
+  it("survives a missing parent and a cycle", async () => {
+    link("orphan", { parent: "deleted" });
+    link("a", { parent: "b" });
+    link("b", { parent: "a" });
+    expect((await get<SessionsResponse>("/api/sessions?q=orphan")).ancestors).toEqual([]);
+    expect((await get<LineageResponse>("/api/lineage")).sessions.map((s) => s.sessionId)).toEqual(expect.arrayContaining(["orphan", "a", "b"]));
   });
 });

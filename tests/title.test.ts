@@ -57,4 +57,13 @@ describe("titleFor", () => {
     const long = "x".repeat(400);
     expect(titleFor({ ...base, firstPrompt: long }, defaultConfig, empty).length).toBeLessThanOrEqual(120);
   });
+
+  it("puts a name the person chose above every generated one", () => {
+    expect(titleFor({ ...base, customTitle: "Mine", enrichedTitle: "E-1", aiTitle: "generated" }, defaultConfig, empty)).toBe("Mine");
+  });
+
+  it("falls back to the injected opener when nobody typed a prompt", () => {
+    const introPrompt = '<relay from="coordinator" session="s" reason="spawn"><note>Audit the logs</note></relay>';
+    expect(titleFor({ ...base, introPrompt, cwd: "/srv/x" }, defaultConfig, empty)).toBe("Audit the logs");
+  });
 });

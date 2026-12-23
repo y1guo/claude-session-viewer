@@ -9,6 +9,8 @@ import { computeStats, type Bucket } from "./stats.js";
 import { titleFor, type TitleContext } from "./title.js";
 import type {
   AgentRow,
+  LineageAgent,
+  LineageResponse,
   ModelUsage,
   SessionDetailResponse,
   SessionRow,
@@ -16,6 +18,7 @@ import type {
   TimelineAgent,
   TimelineResponse,
   TimelineSession,
+  UiConfig,
 } from "../shared/types.js";
 
 interface SessionRecord {
@@ -27,7 +30,13 @@ interface SessionRecord {
   cc_version: string | null;
   entrypoint: string | null;
   ai_title: string | null;
+  custom_title: string | null;
   first_prompt: string | null;
+  intro_prompt: string | null;
+  parent_session_id: string | null;
+  coordinator_id: string | null;
+  project_id: string | null;
+  project_name: string | null;
   pr_repository: string | null;
   pr_number: number | null;
   enriched_title: string | null;
@@ -84,7 +93,44 @@ function escapeLike(s: string): string {
   return s.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
-function toRow(r: SessionRecord, cfg: Config, live: ReturnType<typeof readLiveSessions>, ctx: TitleContext): SessionRow {
+interface RowContext extends TitleContext {
+  cfg: Config;
+  live: ReturnType<typeof readLiveSessions>;
+}
+
+function rowContext(db: DB): RowContext {
+  return {
+    cfg: loadConfig(),
+    live: readLiveSessions(),
+    boilerplate: getBoilerplate(db),
+  };
+}
+
+/** SQLite caps bound parameters, so read rows by id in chunks. */
+function sessionsById(db: DB, ids: string[]): SessionRecord[] {
+  const out: SessionRecord[] = [];
+  for (let i = 0; i < ids.length; i += 500) {
+    const slice = ids.slice(i, i + 500);
+    out.push(...(db.prepare(`SELECT * FROM session WHERE session_id IN (${slice.map(() => "?").join(",")})`).all(...slice) as SessionRecord[]));
+  }
+  return out;
+}
+
+/** Parents, their parents and so on, of `rows`, leaving out sessions already in `rows`. */
+function ancestorsOf(db: DB, rows: SessionRecord[]): SessionRecord[] {
+  const seen = new Set(rows.map((r) => r.session_id));
+  const out: SessionRecord[] = [];
+  for (let level = rows; level.length > 0; ) {
+    const missing = [...new Set(level.map((r) => r.parent_session_id))].filter((id): id is string => id !== null && !seen.has(id));
+    level = sessionsById(db, missing);
+    for (const id of missing) seen.add(id); // including deleted transcripts, or a cycle
+    out.push(...level);
+  }
+  return out;
+}
+
+function toRow(r: SessionRecord, ctx: RowContext): SessionRow {
+  const { cfg, live } = ctx;
   const liveEntry = live.get(r.session_id);
   const models = JSON.parse(r.models || "[]") as string[];
   return {
@@ -95,18 +141,10 @@ function toRow(r: SessionRecord, cfg: Config, live: ReturnType<typeof readLiveSe
     gitBranch: r.git_branch,
     ccVersion: r.cc_version,
     entrypoint: r.entrypoint,
-    title: titleFor(
-      {
-        aiTitle: r.ai_title,
-        enrichedTitle: r.enriched_title,
-        firstPrompt: r.first_prompt,
-        prLink: r.pr_repository && r.pr_number !== null ? { repository: r.pr_repository, number: r.pr_number } : null,
-        cwd: r.cwd,
-        sessionId: r.session_id,
-      },
-      cfg,
-      ctx,
-    ),
+    title: titled(r, ctx),
+    parentId: r.parent_session_id,
+    project: r.project_id ? { id: r.project_id, name: r.project_name ?? "Project" } : null,
+    coordinatorId: r.coordinator_id,
     startedAt: r.started_at,
     lastActivityAt: r.last_activity_at,
     userTurns: r.user_turns,
@@ -132,6 +170,23 @@ function toRow(r: SessionRecord, cfg: Config, live: ReturnType<typeof readLiveSe
     live: statusFor(r.session_id, r.last_activity_at, live),
     ...(liveEntry ? { liveName: liveEntry.name ?? undefined, pid: liveEntry.pid } : {}),
   };
+}
+
+function titled(r: SessionRecord, ctx: RowContext): string {
+  return titleFor(
+    {
+      customTitle: r.custom_title,
+      aiTitle: r.ai_title,
+      enrichedTitle: r.enriched_title,
+      firstPrompt: r.first_prompt,
+      introPrompt: r.intro_prompt,
+      prLink: r.pr_repository && r.pr_number !== null ? { repository: r.pr_repository, number: r.pr_number } : null,
+      cwd: r.cwd,
+      sessionId: r.session_id,
+    },
+    ctx.cfg,
+    ctx,
+  );
 }
 
 export function createRoutes(db: DB): Hono {
@@ -166,7 +221,6 @@ export function createRoutes(db: DB): Hono {
   });
 
   app.get("/api/timeline", (c) => {
-    const cfg = loadConfig();
     const p = new URL(c.req.url).searchParams;
     const now = Date.now();
     const from = Number(p.get("from")) || now - 7 * 24 * 3600_000;
@@ -189,15 +243,14 @@ export function createRoutes(db: DB): Hono {
       .prepare(`SELECT * FROM session ${clause} ORDER BY started_at DESC LIMIT ?`)
       .all(...args, cap) as SessionRecord[];
 
-    const live = readLiveSessions();
-    const ctx: TitleContext = { boilerplate: getBoilerplate(db) };
+    const ctx = rowContext(db);
     const agentStmt = db.prepare(
       `SELECT agent_id, agent_type, description, started_at, last_activity_at, api_calls
        FROM agent WHERE session_id = ? AND started_at IS NOT NULL ORDER BY started_at`,
     );
 
     const sessions: TimelineSession[] = rows.map((r) => {
-      const row = toRow(r, cfg, live, ctx);
+      const row = toRow(r, ctx);
       const agents = (
         agentStmt.all(r.session_id) as {
           agent_id: string;
@@ -233,17 +286,77 @@ export function createRoutes(db: DB): Hono {
     return c.json(body);
   });
 
+  app.get("/api/lineage", (c) => {
+    const p = new URL(c.req.url).searchParams;
+    const where = ["COALESCE(last_activity_at, 0) >= ?"];
+    const args: unknown[] = [Number(p.get("from")) || 0];
+    const group = p.get("group");
+    if (group) {
+      where.push("project_group = ?");
+      args.push(group);
+    }
+    const inRange = db.prepare(`SELECT * FROM session WHERE ${where.join(" AND ")}`).all(...args) as SessionRecord[];
+    const ctx = rowContext(db);
+    const starters = new Set(
+      (db.prepare("SELECT DISTINCT parent_session_id AS id FROM session WHERE parent_session_id IS NOT NULL").all() as { id: string }[]).map((r) => r.id),
+    );
+    const linked = inRange.filter(
+      (r) => r.parent_session_id || r.coordinator_id || r.agent_count > 0 || starters.has(r.session_id),
+    );
+
+    // Complete each family: ancestors first, then everything any of them started.
+    const family = new Map([...linked, ...ancestorsOf(db, linked)].map((r) => [r.session_id, r]));
+    const childrenOf = db.prepare("SELECT * FROM session WHERE parent_session_id = ?");
+    const queue = [...family.keys()].filter((id) => starters.has(id));
+    for (let id; (id = queue.pop()); ) {
+      for (const child of childrenOf.all(id) as SessionRecord[]) {
+        if (family.has(child.session_id)) continue;
+        family.set(child.session_id, child);
+        queue.push(child.session_id);
+      }
+    }
+
+    // One grouped query: a cost lookup per subagent would rescan its whole session each time.
+    // The `ts > 0` filter matches db.recomputeSession, so these add up to the session's cost.
+    const costs = new Map(
+      (
+        db
+          .prepare("SELECT session_id || '/' || agent_id AS k, SUM(cost_usd) AS cost FROM request WHERE agent_id IS NOT NULL AND ts > 0 GROUP BY session_id, agent_id")
+          .all() as { k: string; cost: number | null }[]
+      ).map((r) => [r.k, r.cost]),
+    );
+    const agentStmt = db.prepare(
+      `SELECT agent_id AS agentId, parent_agent_id AS parentAgentId, agent_type AS agentType, description,
+              started_at AS startedAt, last_activity_at AS lastActivityAt, api_calls AS apiCalls
+       FROM agent WHERE session_id = ? ORDER BY started_at`,
+    );
+    const agentsOf = (id: string): LineageAgent[] =>
+      (agentStmt.all(id) as Omit<LineageAgent, "costUsd">[]).map((a) => ({ ...a, costUsd: costs.get(`${id}/${a.agentId}`) ?? null }));
+    const body: LineageResponse = {
+      sessions: [...family.values()].map((r) => ({
+        ...toRow(r, ctx),
+        agents: r.agent_count > 0 ? agentsOf(r.session_id) : [],
+      })),
+      unlinked: inRange.length - linked.length,
+    };
+    return c.json(body);
+  });
+
   app.get("/api/config", (c) => {
     const cfg = loadConfig();
     // Only what the UI needs to render correctly; never the enricher commands.
-    const groups = (db.prepare("SELECT DISTINCT project_group AS g FROM session ORDER BY g").all() as { g: string }[])
-      .map((r) => r.g)
-      .filter(Boolean);
-    return c.json({ showCost: cfg.showCost !== false, groups });
+    const groupCounts = db
+      .prepare(
+        `SELECT project_group AS "group", COUNT(*) AS sessions FROM session
+         WHERE project_group IS NOT NULL AND project_group <> '' GROUP BY 1 ORDER BY MAX(last_activity_at) DESC`,
+      )
+      .all() as UiConfig["groupCounts"];
+    const body: UiConfig = { showCost: cfg.showCost !== false, groupCounts };
+    return c.json(body);
   });
 
   app.get("/api/sessions", (c) => {
-    const cfg = loadConfig();
+    const ctx = rowContext(db);
     const url = new URL(c.req.url);
     const p = url.searchParams;
     const where: string[] = [];
@@ -264,12 +377,17 @@ export function createRoutes(db: DB): Hono {
       where.push("project_group = ?");
       args.push(group);
     }
+    if (p.get("live")) {
+      const ids = [...ctx.live.keys()];
+      where.push(`session_id IN (${ids.map(() => "?").join(",")})`);
+      args.push(...ids);
+    }
     const q = p.get("q");
     if (q) {
       // Every field the title ladder (title.ts) can surface, so what the search matches is
       // what the table shows. enriched_title especially: when an enricher is on it wins the
       // ladder, and the prompt it was derived from usually shares none of its words.
-      const cols = ["cwd", "project_group", "enriched_title", "ai_title", "first_prompt", "pr_repository", "session_id"];
+      const cols = ["cwd", "project_group", "custom_title", "enriched_title", "ai_title", "first_prompt", "intro_prompt", "project_name", "pr_repository", "session_id"];
       where.push(`(${cols.map((c) => `COALESCE(${c},'') LIKE ? ESCAPE '\\'`).join(" OR ")})`);
       const like = `%${escapeLike(q)}%`;
       args.push(...cols.map(() => like));
@@ -280,7 +398,7 @@ export function createRoutes(db: DB): Hono {
     const requestedSort = p.get("sort") ?? "lastActivity";
     const sortKey = Object.hasOwn(SORTABLE, requestedSort) ? SORTABLE[requestedSort]! : "last_activity_at";
     const dir = p.get("dir") === "asc" ? "ASC" : "DESC";
-    const limit = Math.min(Number(p.get("limit") ?? 200) || 200, 1000);
+    const limit = Math.min(Number(p.get("limit") ?? 200) || 200, 10_000);
     const offset = Math.max(Number(p.get("offset") ?? 0) || 0, 0);
     const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
 
@@ -288,13 +406,12 @@ export function createRoutes(db: DB): Hono {
     const rows = db
       .prepare(`SELECT * FROM session ${clause} ORDER BY ${sortKey} ${dir} NULLS LAST LIMIT ? OFFSET ?`)
       .all(...args, limit, offset) as SessionRecord[];
-    const groups = (db.prepare("SELECT DISTINCT project_group AS g FROM session ORDER BY g").all() as { g: string }[])
-      .map((r) => r.g)
-      .filter(Boolean);
 
-    const live = readLiveSessions();
-    const ctx: TitleContext = { boilerplate: getBoilerplate(db) };
-    const body: SessionsResponse = { sessions: rows.map((r) => toRow(r, cfg, live, ctx)), total, groups };
+    const body: SessionsResponse = {
+      sessions: rows.map((r) => toRow(r, ctx)),
+      ancestors: ancestorsOf(db, rows).map((r) => toRow(r, ctx)),
+      total,
+    };
     return c.json(body);
   });
 
@@ -335,8 +452,12 @@ export function createRoutes(db: DB): Hono {
       usageBy.set(u.agent_id, list);
     }
 
-    const live = readLiveSessions();
-    const session = toRow(rec, cfg, live, { boilerplate: getBoilerplate(db) });
+    const ctx = rowContext(db);
+    const session = toRow(rec, ctx);
+    const parent = rec.parent_session_id ? sessionsById(db, [rec.parent_session_id])[0] : undefined;
+    const children = db
+      .prepare("SELECT * FROM session WHERE parent_session_id = ? ORDER BY started_at")
+      .all(id) as SessionRecord[];
     const agentRows: AgentRow[] = agents.map((a) => {
       const usage = usageBy.get(a.agent_id) ?? [];
       return {
@@ -362,6 +483,8 @@ export function createRoutes(db: DB): Hono {
       series,
       errors,
       contextLimit: session.contextLimit,
+      parent: parent ? toRow(parent, ctx) : null,
+      children: children.map((r) => toRow(r, ctx)),
     };
     return c.json(body);
   });
