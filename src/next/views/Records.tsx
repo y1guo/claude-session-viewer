@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LinesResponse, ReplayResponse } from "../../shared/deep.js";
 import type { SessionDetailResponse } from "../../shared/types.js";
+import { Choice } from "../Choice.js";
 import { useApi, useApp } from "../data.js";
 import { bytes, clock, exact, moment, plural } from "../format.js";
 import { useSearch } from "../Palette.js";
@@ -26,10 +27,10 @@ export function Records({ id, params }: { id: string; params: URLSearchParams })
       {file && (
         <div className="filebar">
           {files.length > 1 && (
-            <select aria-label="Transcript" value={agent ?? ""} onChange={(e) => go(sessionUrl(id, { agent: e.target.value }, "/records"))}>
-              <option value="">The session itself</option>
-              {files.filter((f) => f.agentId).map((f) => <option key={f.id} value={f.agentId!}>{`Agent: ${names.get(f.agentId!) ?? f.agentId}`}</option>)}
-            </select>
+            <Choice
+              label="Transcript" value={agent ?? ""} onChange={(a) => go(sessionUrl(id, { agent: a }, "/records"))}
+              options={[{ value: "", name: "The session itself" }, ...files.filter((f) => f.agentId).map((f) => ({ value: f.agentId!, name: names.get(f.agentId!) ?? f.agentId!, note: "Agent" }))]}
+            />
           )}
           <code>{file.path}</code>
         </div>

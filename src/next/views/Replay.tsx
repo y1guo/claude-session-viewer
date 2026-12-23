@@ -57,7 +57,7 @@ export function Replay({ id, params }: { id: string; params: URLSearchParams }):
           <>
             <Fact name="Calls">{exact(d.calls.length)}</Fact>
             <Fact name="Peak context" title={`${modelName(peak.model)} can hold ${tokens(peak.limit)} tokens`}>{tokens(peak.context)}<small>{` ${Math.round((peak.context / peak.limit) * 100)}% of ${tokens(peak.limit)}`}</small></Fact>
-            <Fact name="Span" title="From the first call to the last, pauses included">{span(d.calls.at(-1)!.end - d.calls[0]!.ts)}</Fact>
+            <Fact name="First to last call" title="Pauses included">{span(d.calls.at(-1)!.end - d.calls[0]!.ts)}</Fact>
           </>
         )}
       />

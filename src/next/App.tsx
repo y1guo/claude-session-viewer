@@ -1,7 +1,9 @@
-import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { DeepStatus } from "../shared/deep.js";
 import type { SessionsResponse, UiConfig } from "../shared/types.js";
+import { Choice } from "./Choice.js";
 import { get, REFRESH_EVERY, useRefresh } from "../web/api.js";
+import { classicUrl } from "../web/versions.js";
 import { AppContext, useAnswer, type Source } from "./data.js";
 import { clock, exact } from "./format.js";
 import { Palette } from "./Palette.js";
@@ -62,18 +64,38 @@ class Boundary extends Component<{ of: unknown; children: ReactNode }, { error: 
   }
 }
 
-type Theme = "auto" | "light" | "dark";
-function useTheme(): [Theme, () => void] {
-  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem("next.theme") as Theme | null) ?? "auto");
-  return [theme, () => {
-    const next: Theme = theme === "auto" ? "light" : theme === "light" ? "dark" : "auto";
-    localStorage.setItem("next.theme", next);
+const THEMES = [
+  { theme: "light", name: "Light", icon: <><circle cx="9" cy="9" r="3" /><path d="M9 1.500v1.600M9 14.900v1.600M1.500 9h1.600M14.900 9h1.600M3.700 3.700l1.100 1.100M13.200 13.200l1.100 1.100M3.700 14.300l1.100-1.100M13.200 4.800l1.100-1.100" /></> },
+  { theme: "system", name: "Same as the system", icon: <><circle cx="9" cy="9" r="6.200" /><path d="M9 2.800a6.200 6.200 0 0 1 0 12.400z" fill="currentColor" /></> },
+  { theme: "dark", name: "Dark", icon: <path d="M15 10.600A6.400 6.400 0 1 1 7.400 3a5.100 5.100 0 0 0 7.600 7.600z" /> },
+] as const;
+type Theme = (typeof THEMES)[number]["theme"];
+
+/** All three choices in sight, with a marker that slides to the one in use. */
+function ThemePicker(): JSX.Element {
+  const [theme, setTheme] = useState<Theme>(() => THEMES.find((t) => t.theme === localStorage.getItem("theme"))?.theme ?? "system");
+  const choose = (next: Theme): void => {
+    localStorage.setItem("theme", next);
     animate(() => {
-      if (next === "auto") delete document.documentElement.dataset["theme"];
+      if (next === "system") delete document.documentElement.dataset["theme"];
       else document.documentElement.dataset["theme"] = next;
       setTheme(next);
     });
-  }];
+  };
+  return (
+    <fieldset className="theme" style={{ "--at": THEMES.findIndex((t) => t.theme === theme) } as CSSProperties}>
+      <legend className="vh">Theme</legend>
+      <span aria-hidden="true">Theme</span>
+      <div>
+        {THEMES.map((t) => (
+          <label key={t.theme} title={t.name}>
+            <input type="radio" name="theme" className="vh" checked={t.theme === theme} onChange={() => choose(t.theme)} aria-label={t.name} />
+            <svg viewBox="0 0 18 18" aria-hidden="true">{t.icon}</svg>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
 }
 
 export default function App(): JSX.Element {
@@ -83,7 +105,6 @@ export default function App(): JSX.Element {
   const list = useAnswer<SessionsResponse>("sessions?limit=10000", refresh.tick, true);
   const config = useAnswer<UiConfig>("config", refresh.tick, true);
   const [plain, setPlain] = useState(() => localStorage.getItem("next.plain") === "1");
-  const [theme, cycleTheme] = useTheme();
   const [source, setSource] = useState<Source | null>(null);
   const [jump, setJump] = useState(false);
 
@@ -138,6 +159,10 @@ export default function App(): JSX.Element {
         <a className="skip" href="#main">Skip to the page</a>
         <aside>
           <div className="brand"><i aria-hidden="true"><b /><b /><b /><b /></i>Session observatory</div>
+          <div className="seg versions" role="group" aria-label="Version">
+            <a href={classicUrl(location.pathname + location.search)}>Classic</a>
+            <a {...linkTo(location.pathname + location.search)} aria-current="true">New</a>
+          </div>
           <button className="jump" onClick={() => setJump(true)}><span>Find anything</span><kbd>⌘K</kbd></button>
           <nav aria-label="Pages">
             {NAV.map((n) => (
@@ -150,8 +175,7 @@ export default function App(): JSX.Element {
           <div className="low">
             <RefreshControl refresh={refresh} />
             <Toggle on={!plain} onChange={(on) => { localStorage.setItem("next.plain", on ? "0" : "1"); animate(() => setPlain(!on)); }}>Interpretations</Toggle>
-            <button className="quiet" onClick={cycleTheme}>{`Theme: ${theme === "auto" ? "same as the system" : theme}`}</button>
-            <a className="quiet" href={route.id ? `/?session=${encodeURIComponent(route.id)}` : "/"}>Open the classic view</a>
+            <ThemePicker />
           </div>
         </aside>
         <main id="main" tabIndex={-1}>
@@ -189,12 +213,10 @@ function RefreshControl({ refresh }: { refresh: ReturnType<typeof useRefresh> })
         <svg viewBox="0 0 18 18" aria-hidden="true" key={refresh.tick} className={refresh.tick ? "turn" : ""}><path d="M14.500 9a5.500 5.500 0 1 1-1.700-4M14.500 2.500v3.200h-3.200" /></svg>
         Refresh
       </button>
-      <label className="every">
-        <span className="vh">Refresh by itself</span>
-        <select value={refresh.every} onChange={(e) => refresh.setEvery(Number(e.target.value))}>
-          {REFRESH_EVERY.map((s) => <option key={s} value={s}>{s ? `Every ${s} s` : "By hand"}</option>)}
-        </select>
-      </label>
+      <div className="every">
+        {/* By hand comes last: this near the bottom, a list has more room above. */}
+        <Choice small label="Refresh by itself" value={String(refresh.every)} onChange={(s) => refresh.setEvery(Number(s))} options={[...REFRESH_EVERY].reverse().map((s) => ({ value: String(s), name: s ? `Every ${s} s` : "By hand" }))} />
+      </div>
       <small role="status">{say}</small>
     </div>
   );

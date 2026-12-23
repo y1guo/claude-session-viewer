@@ -1,36 +1,36 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import type { DaysResponse, ShapesResponse } from "../../shared/deep.js";
+import type { DaysResponse, MetricsResponse, ShapesResponse } from "../../shared/deep.js";
 import type { SessionRow } from "../../shared/types.js";
+import { Choice } from "../Choice.js";
 import { useApi, useApp, type Source } from "../data.js";
 import { clock, dayName, exact, plural, relative, tokens, usd } from "../format.js";
 import { useWidth } from "../Landscape.js";
+import { metricFigures, MetricHeads, Metrics, useColumns } from "../Metrics.js";
 import { useKept } from "../route.js";
-import { Empty, Head, Loading, Problem, Say, sessionLink, Shape, SourceButton, State } from "../ui.js";
+import { Empty, Head, HEIGHTS, Loading, Problem, Say, scaleText, sessionLink, Shape, SourceButton, State, tallness } from "../ui.js";
 
-type Sort = "recent" | "cost" | "context" | "calls";
-const SORTS: [Sort, string][] = [["recent", "Newest first"], ["cost", "Most expensive"], ["context", "Largest context"], ["calls", "Most calls"]];
-const value: Record<Sort, (s: SessionRow) => number> = {
-  recent: (s) => s.lastActivityAt ?? 0,
-  cost: (s) => s.rollup.costUsd ?? 0,
-  context: (s) => s.peakContext,
-  calls: (s) => s.rollup.apiCalls,
-};
-const source = (showCost: boolean): Source => ({
+const SORTS = [
+  ["recent", "Newest first"], ["cost", "Highest cost"], ["rebuilt", "Most rebuilding"], ["compactions", "Most compactions"], ["peak", "Largest peak context"], ["active", "Longest active time"],
+] as const;
+const source = (showCost: boolean, plain: boolean): Source => ({
   title: "Every session, and when it ran",
   figures: [
     { tag: "Recorded", name: "Ridges", how: "The number of calls to Claude in each quarter of an hour, agents included, smoothed a little for the drawing. The label counts the hour you point at exactly." },
-    { tag: "Recorded", name: "Number on the right", how: "The largest context of any call in the session itself, and the calls it made with its agents." },
-    { tag: "Estimated", name: "Colors", how: "Each call’s exact total divided between tool results, the conversation, and the setup, by length. Every drawing is as tall as its own peak, so compare the numbers, not the heights." },
-    ...(showCost ? [{ tag: "Calculated" as const, name: "Cost", how: "Every token at the API list price, agents included. A subscription is not billed this way." }] : []),
+    HEIGHTS,
+    { tag: "Estimated", name: "Colors", how: "Each call’s exact total divided between tool results, the conversation, and the setup, by length." },
+    ...metricFigures(showCost, plain),
   ],
 });
-/** On a narrow screen the drawing goes under the name. */
-const narrow = matchMedia("(max-width: 860px)");
+/** On a narrow screen the drawing goes under the name. The heights are those in styles.css. */
+const narrow = matchMedia("(max-width: 1080px)");
+const heights = (): { row: number; drawing: number } => (narrow.matches ? { row: 92, drawing: 28 } : { row: 72, drawing: 46 });
 interface Window { from: number; to: number }
 
 export function Sessions(): JSX.Element {
-  const { sessions, showCost } = useApp();
-  const shapes = useApi<ShapesResponse>("next/shapes", true).data;
+  const { sessions, showCost, plain } = useApp();
+  const metrics = useApi<MetricsResponse>("next/metrics", true);
+  const columns = useColumns();
+  const shapes = useApi<ShapesResponse>("next/shapes", true);
   const days = useApi<DaysResponse>("next/days?days=14", true);
   const [q, setQ] = useKept("q");
   const [group, setGroup] = useKept("project");
@@ -50,49 +50,67 @@ export function Sessions(): JSX.Element {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     return sessions
       .filter((s) => (!group || s.projectGroup === group) && (!slot || ((s.startedAt ?? 0) <= slot.to && (s.lastActivityAt ?? 0) >= slot.from)) && words.every((w) => `${s.title} ${s.projectGroup} ${s.gitBranch ?? ""} ${s.sessionId}`.toLowerCase().includes(w)))
-      .sort((a, b) => value[sort](b) - value[sort](a));
-  }, [sessions, query, group, sort, slot]);
+      .map((s) => ({ s, by: sort === "recent" ? (s.lastActivityAt ?? 0) : sort === "peak" ? s.peakContext : columns.find((c) => c.key === sort)!.value(s, metrics.data?.[s.sessionId]) }))
+      .sort((a, b) => b.by - a.by || (b.s.lastActivityAt ?? 0) - (a.s.lastActivityAt ?? 0))
+      .map(({ s }) => s);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `columns` changes with these two only
+  }, [sessions, query, group, sort, slot, metrics.data, plain, showCost]);
   const first = Math.min(...sessions.map((s) => s.startedAt ?? Infinity));
   const since = Number.isFinite(first) ? new Date(first).toLocaleDateString(undefined, { month: "long", day: "numeric" }) : "";
 
   return (
     <>
-      <Head title={<Say plain="Sessions">{plural(sessions.length, "session")}{since ? ` since ${since}` : ""}</Say>} aside={<SourceButton source={() => source(showCost)} />}>
+      <Head title={<Say plain="Sessions">{plural(sessions.length, "session")}{since ? ` since ${since}` : ""}</Say>} aside={<SourceButton source={() => source(showCost, plain)} />}>
         Each ridge below is a day, from midnight to midnight. Press one to see what ran then.
       </Head>
       {days.data ? <Ridges days={days.data} chosen={slot} onChoose={setSlot} /> : days.error ? <Problem text={days.error} retry={days.retry} /> : <Loading what="the last days" />}
-      {/* The list waits for the drawing above it, which would push it down. */}
-      {(days.data || days.error) && <>
+      {/* The list waits for what would move it: the drawing above it, and the heights of its rows. */}
+      {(days.data || days.error) && (shapes.data || shapes.error) && <>
       <div className="filters">
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter by name, project or branch" aria-label="Filter sessions" />
-        <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Project">
-          <option value="">All projects</option>
-          {groups.map(([g, n]) => <option key={g} value={g}>{`${g} (${n})`}</option>)}
-        </select>
-        <select value={sort} onChange={(e) => setOrder(e.target.value === "recent" ? "" : e.target.value)} aria-label="Order">
-          {SORTS.filter(([k]) => showCost || k !== "cost").map(([k, name]) => <option key={k} value={k}>{name}</option>)}
-        </select>
+        <Choice label="Project" value={group} onChange={setGroup} options={[{ value: "", name: "All projects", note: exact(sessions.length) }, ...groups.map(([g, n]) => ({ value: g, name: g, note: exact(n) }))]} />
+        <Choice label="Order" value={sort} onChange={(k) => setOrder(k === "recent" ? "" : k)} options={SORTS.filter(([k]) => showCost || k !== "cost").map(([k, name]) => ({ value: k, name: k === "rebuilt" && plain ? "Most from cache" : name }))} />
         {slot && <button className="btn" onClick={() => setSlot(null)}>{`${dayName(slot.from)}, ${clock(slot.from)} to ${clock(slot.to)}  ×`}</button>}
         <span className="mute" role="status">{exact(rows.length)} shown</span>
       </div>
-      {rows.length ? <List rows={rows} shapes={shapes} /> : <Empty>No session matches.</Empty>}
+      {shapes.error && <Problem text={shapes.error} retry={shapes.retry} />}
+      {metrics.error && <Problem text={metrics.error} retry={metrics.retry} />}
+      {rows.length ? (
+        <>
+          <div className="lanehead stick">
+            <button aria-pressed={sort === "recent"} title="Newest first" onClick={() => setOrder("")}>Last active</button>
+            <span className="drawn" title={shapes.data ? `The height of a normal row is ${scaleText(shapes.data.scale)}` : undefined}>{`Context, first call to last${shapes.data ? `, full at ${tokens(shapes.data.scale.full)}` : ""}`}</span>
+            <MetricHeads sort={sort} onSort={setOrder} />
+          </div>
+          <List rows={rows} drawn={shapes.data} metrics={metrics.data} />
+        </>
+      ) : <Empty>No session matches.</Empty>}
       </>}
     </>
   );
 }
 
 /** Only the rows near the screen exist, so thousands of sessions scroll like ten. */
-function List({ rows, shapes }: { rows: SessionRow[]; shapes: ShapesResponse | null }): JSX.Element {
-  const { showCost } = useApp();
+function List({ rows, drawn, metrics }: { rows: SessionRow[]; drawn: ShapesResponse | null; metrics: MetricsResponse | null }): JSX.Element {
   const ref = useRef<HTMLUListElement>(null);
-  const [ROW, setRow] = useState(narrow.matches ? 92 : 72);
+  const [size, setSize] = useState(heights);
   const [view, setView] = useState<[number, number]>([0, 24]);
+  const full = drawn?.scale.full ?? 1;
+  const talls = useMemo(() => rows.map((s) => tallness(Math.max(0, ...(drawn?.shapes[s.sessionId] ?? []).map((p) => p[0])), full)), [rows, drawn, full]);
+  /** Where each row starts, and after the last one, where the list ends. */
+  const tops = useMemo(() => {
+    const at = [0];
+    for (const tall of talls) at.push(at.at(-1)! + Math.round(size.row + (tall - 1) * size.drawing));
+    return at;
+  }, [talls, size]);
   useEffect(() => {
     const measure = (): void => {
-      setRow(narrow.matches ? 92 : 72);
+      setSize((s) => (s.row === heights().row ? s : heights()));
       const top = -(ref.current?.getBoundingClientRect().top ?? 0);
-      const first = Math.max(0, Math.floor(top / ROW) - 8);
-      const last = Math.ceil((top + window.innerHeight) / ROW) + 8;
+      const above = tops.findIndex((t) => t > top);
+      const below = tops.findIndex((t) => t > top + window.innerHeight);
+      const first = Math.max(0, (above < 0 ? rows.length : above) - 9);
+      const last = (below < 0 ? rows.length : below) + 8;
       setView((v) => (v[0] === first && v[1] === last ? v : [first, last]));
     };
     measure();
@@ -102,22 +120,24 @@ function List({ rows, shapes }: { rows: SessionRow[]; shapes: ShapesResponse | n
       window.removeEventListener("scroll", measure);
       window.removeEventListener("resize", measure);
     };
-  }, [rows.length, ROW]);
+  }, [rows.length, tops]);
   return (
-    <ul className="lanes list" ref={ref} style={{ height: rows.length * ROW }}>
-      {rows.slice(view[0], view[1]).map((s, i) => (
-        <li key={s.sessionId} style={{ transform: `translateY(${(view[0] + i) * ROW}px)`, height: ROW }}>
-          <a className="lane" {...sessionLink(s.sessionId)}>
-            <span>
-              <b data-morph="title">{s.title}</b>
-              <State of={s}>{`, ${s.projectGroup}, ${relative(s.lastActivityAt)}`}</State>
-            </span>
-            <Shape points={shapes?.[s.sessionId]} max={Math.max(1, ...(shapes?.[s.sessionId] ?? []).map((p) => p[0]))} />
-            <span className="r num">{tokens(s.peakContext)}<small>{plural(s.rollup.apiCalls, "call")}</small></span>
-            {showCost && <span className="r w num">{usd(s.rollup.costUsd)}<small>{s.rollup.agentCount ? plural(s.rollup.agentCount, "agent") : ""}</small></span>}
-          </a>
-        </li>
-      ))}
+    <ul className="lanes list" ref={ref} style={{ height: tops.at(-1) }}>
+      {rows.slice(view[0], view[1]).map((s, k) => {
+        const i = view[0] + k;
+        return (
+          <li key={s.sessionId} style={{ transform: `translateY(${tops[i]!}px)`, height: tops[i + 1]! - tops[i]! }}>
+            <a className="lane" {...sessionLink(s.sessionId)}>
+              <span>
+                <b data-morph="title">{s.title}</b>
+                <State of={s}>{`, ${s.projectGroup}, ${relative(s.lastActivityAt)}`}</State>
+              </span>
+              <Shape points={drawn?.shapes[s.sessionId]} full={full} tall={talls[i]!} />
+              <Metrics of={s} more={metrics?.[s.sessionId]} />
+            </a>
+          </li>
+        );
+      })}
     </ul>
   );
 }
