@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { CAUSES, type CauseSplit, type SetupResponse, type SpendResponse } from "../../shared/deep.js";
 import { useApi, useApp, type Source } from "../data.js";
+import { CALL } from "../glossary.js";
 import { CAUSE, dayName, exact, hardlyUsed, modelName, plainSplit, plural, span, sum, tokens, toolName, usd } from "../format.js";
 import { useWidth } from "../Landscape.js";
 import { sessionUrl, setParams, urlOf } from "../route.js";
@@ -42,8 +43,8 @@ export function Spend({ params }: { params: URLSearchParams }): JSX.Element {
       <Head
         title={d ? <Say plain={`${usd(total)} ${when}`}>{`${usd(total)} ${when}, ${top && total ? `${top[1] > total / 2 ? "mostly" : "above all"} ${{ carry: "to carry conversations", fresh: "to take in new material", out: "for what Claude wrote", redo: "to rebuild lost caches" }[top[0]]}` : "nothing spent"}`}</Say> : "Spend"}
         aside={<>
-          {d && <Fact name="Calls">{exact(d.calls)}</Fact>}
-          {d && d.calls > 0 && <Fact name="A call">{usd(total / d.calls)}</Fact>}
+          {d && <Fact name="Calls" tip={CALL.call[1]}>{exact(d.calls)}</Fact>}
+          {d && d.calls > 0 && <Fact name="A call" tip="What one call cost on average.">{usd(total / d.calls)}</Fact>}
           <SourceButton source={() => source(plain)} />
         </>}
       >
@@ -207,7 +208,7 @@ function Tools({ d }: { d: SpendResponse }): JSX.Element {
       <h2>By tool</h2>
       <p>What it cost to keep reading the results, after the first time.</p>
       <table>
-        <thead><tr><th>Tool</th><th>Uses</th><th>Failed</th><th>A use took</th><th>Carried</th></tr></thead>
+        <thead><tr><th>Tool</th><th>Uses</th><th data-tip="Of its uses, how many returned an error.">Failed</th><th data-tip="The average, from start to result. Time spent waiting for you to allow it is part of it.">A use took</th><th data-tip="What it cost to read its results again in later calls. An estimate by length.">Carried</th></tr></thead>
         <tbody>
           {d.tools.slice(0, 10).map((t) => (
             <tr key={t.name}><th scope="row">{toolName(t.name)}</th><td>{exact(t.calls)}</td><td>{t.errors ? share(t.errors, t.calls) : ""}</td><td>{span(t.ms / t.calls)}</td><td>{usd(t.carry)}</td></tr>
@@ -228,7 +229,7 @@ function Heavy({ d }: { d: SpendResponse }): JSX.Element | null {
       <p>A long result is read again by every call after it, until the conversation is compacted.</p>
       <div className="wide">
         <table>
-          <thead><tr><th>Result</th><th>Session</th><th>Tokens</th><th>Read again</th><th>Cost</th></tr></thead>
+          <thead><tr><th>Result</th><th>Session</th><th>Tokens</th><th data-tip="How many later calls had this result in their context.">Read again</th><th data-tip="What reading it again in those calls cost. An estimate by length.">Cost</th></tr></thead>
           <tbody>
             {d.results.slice(0, all ? 60 : 8).map((r) => (
               <tr key={`${r.sessionId}${r.agentId}${r.seq}${r.label}${r.cost}`}>

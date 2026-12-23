@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ContextPart, ContextResponse, DeepCall, DeepEvent, DeepTool, ReplayResponse } from "../../shared/deep.js";
 import type { AgentRow, SessionDetailResponse } from "../../shared/types.js";
 import { originOf } from "../../web/ui.js";
+import { Choice } from "../Choice.js";
 import { useApi, useApp, type Source } from "../data.js";
+import { CALL } from "../glossary.js";
 import { dayTime, exact, LAYER, modelName, moment, plural, REBUILD, span, sum, tokens, toolName, usd } from "../format.js";
 import { Landscape, useWidth } from "../Landscape.js";
-import { sessionUrl, setParams, urlOf } from "../route.js";
+import { go, sessionUrl, setParams, urlOf } from "../route.js";
 import { CauseStrip, Empty, Fact, linkTo, Loading, pct, Problem, replayPath, SourceButton, State, Swatch } from "../ui.js";
 
 
@@ -19,12 +21,12 @@ export function SessionHead({ id, agent, records, aside }: { id: string; agent: 
     <>
       <nav className="crumbs" aria-label="Where this is">
         <a {...linkTo(urlOf("sessions"))}>Sessions</a>
-        {parent && <a {...linkTo(sessionUrl(parent.sessionId))} title="The session that started this one">{parent.title}</a>}
+        {parent && <a {...linkTo(sessionUrl(parent.sessionId))} data-tip="The session that started this one">{parent.title}</a>}
         {agent && <a {...linkTo(sessionUrl(id, {}, records ? "/records" : ""))}>{session?.title}</a>}
       </nav>
       <header className="head">
         <div>
-          <h1 className="title">{agent ? (agentRow?.description ?? "Agent") : (session?.title ?? "Session")}</h1>
+          <h1 className="title">{agent ? (agentRow ? agentName(agentRow) : "Agent") : (session?.title ?? "Session")}</h1>
           <p>
             {session && !agent && <State of={session} />}
             {[agent ? (agentRow?.agentType ?? "Agent") : session?.projectGroup, session?.gitBranch, (agentRow?.startedAt ?? session?.startedAt) && dayTime((agentRow?.startedAt ?? session?.startedAt)!)].filter(Boolean).join(", ")}
@@ -33,16 +35,35 @@ export function SessionHead({ id, agent, records, aside }: { id: string; agent: 
         </div>
         <div className="facts">
           {aside}
-          {showCost && session && <Fact name={agent ? "Agent cost" : session.rollup.agentCount ? "Cost with agents" : "Cost"} title="At API list prices">{usd(agent ? agentRow?.costUsd : session.rollup.costUsd)}</Fact>}
+          {showCost && session && (agent ? <Fact name="Agent cost" tip="What this agent cost at the API list price.">{usd(agentRow?.costUsd)}</Fact>
+            : session.rollup.agentCount ? (
+              <>
+                <Fact name="Cost, session itself" tip="What the session itself cost at the API list price, without its agents.">{usd(session.costUsd)}</Fact>
+                <Fact name={`With ${plural(session.rollup.agentCount, "agent")}`} tip="The session and all of its agents together. The list of transcripts shows what each one cost.">{usd(session.rollup.costUsd)}</Fact>
+              </>
+            ) : <Fact name="Cost" tip="Every token at the API list price. A subscription is not billed this way.">{usd(session.costUsd)}</Fact>)}
           <div className="seg" role="group" aria-label="How to look at this session">
             <a {...linkTo(sessionUrl(id, { agent }))} aria-current={records ? undefined : "page"}>Replay</a>
             <a {...linkTo(sessionUrl(id, { agent }, "/records"))} aria-current={records ? "page" : undefined}>Records</a>
           </div>
         </div>
       </header>
+      {detail && session === detail.session && detail.agents.length > 0 && (
+        <div className="filebar">
+          <Choice
+            label="Transcript" value={agent ?? ""} onChange={(a) => go(sessionUrl(id, { agent: a }, records ? "/records" : ""))}
+            options={[
+              { value: "", name: "The session itself", note: showCost ? usd(detail.session.costUsd) : undefined },
+              ...detail.agents.map((a) => ({ value: a.agentId, name: agentName(a), note: showCost ? usd(a.costUsd) : a.agentType ?? undefined })),
+            ]}
+          />
+          <span className="small mute">{showCost ? "Open the list to see what each one cost" : plural(detail.agents.length, "agent")}</span>
+        </div>
+      )}
     </>
   );
 }
+const agentName = (a: AgentRow): string => a.description ?? a.agentType ?? "Agent";
 
 export function Replay({ id, params }: { id: string; params: URLSearchParams }): JSX.Element {
   const agent = params.get("agent");
@@ -55,9 +76,9 @@ export function Replay({ id, params }: { id: string; params: URLSearchParams }):
         id={id} agent={agent} records={false}
         aside={d && peak && (
           <>
-            <Fact name="Calls">{exact(d.calls.length)}</Fact>
-            <Fact name="Peak context" title={`${modelName(peak.model)} can hold ${tokens(peak.limit)} tokens`}>{tokens(peak.context)}<small>{` ${Math.round((peak.context / peak.limit) * 100)}% of ${tokens(peak.limit)}`}</small></Fact>
-            <Fact name="First to last call" title="Pauses included">{span(d.calls.at(-1)!.end - d.calls[0]!.ts)}</Fact>
+            <Fact name="Calls" tip={CALL.call[1]}>{exact(d.calls.length)}</Fact>
+            <Fact name="Peak context" tip={`${CALL.peak[1]} ${modelName(peak.model)} can hold ${tokens(peak.limit)} tokens.`}>{tokens(peak.context)}<small>{` ${Math.round((peak.context / peak.limit) * 100)}% of ${tokens(peak.limit)}`}</small></Fact>
+            <Fact name="First to last call" tip="Pauses are included.">{span(d.calls.at(-1)!.end - d.calls[0]!.ts)}</Fact>
           </>
         )}
       />
@@ -168,9 +189,9 @@ function Scope({ id, agent, data, fresh, asked }: { id: string; agent: string | 
           <Landscape calls={calls} tools={tools} events={events} at={at} onAt={seek} layer={layer} limit={call.limit} />
           <div className="transport">
             <button className="btn pri" disabled={!last} onClick={play}>{playing ? "Pause" : "Play"}</button>
-            <button className="btn" aria-label="Previous call" disabled={at === 0} onClick={() => seek(at - 1)}>‹</button>
-            <button className="btn" aria-label="Next call" disabled={at === last} onClick={() => seek(at + 1)}>›</button>
-            <button className="btn" disabled={next === undefined} onClick={() => next !== undefined && seek(next)}>Next big change</button>
+            <button className="btn" aria-label="Previous call" data-tip="Previous call, or ←" disabled={at === 0} onClick={() => seek(at - 1)}>‹</button>
+            <button className="btn" aria-label="Next call" data-tip="Next call, or →" disabled={at === last} onClick={() => seek(at + 1)}>›</button>
+            <button className="btn" data-tip="Go to the next call where what Claude was sent grew or shrank a lot." disabled={next === undefined} onClick={() => next !== undefined && seek(next)}>Next big change</button>
           </div>
         </div>
         <Core call={call} before={before} top={Math.max(...calls.map((c) => c.context)) * 1.12} layer={layer} onLayer={setLayer} />
@@ -202,7 +223,7 @@ function Core({ call, before, top, layer, onLayer }: { call: DeepCall; before: D
           const unsplit = !call.recorded && k < 2;
           if (unsplit && k === 1) return null;
           return (
-            <button key={l.key} aria-pressed={layer === k} onClick={() => onLayer(layer === k ? null : k)}>
+            <button key={l.key} data-tip={l.what} aria-pressed={layer === k} onClick={() => onLayer(layer === k ? null : k)}>
               <Swatch of={l.key} />
               <span>{unsplit ? "Instructions and tools" : l.name}</span>
               <span className="num">{tokens(call.layers[k]!)}<em className={change < 0 ? "less" : ""}>{Math.abs(change) >= 50 ? `${change > 0 ? "+" : "−"}${tokens(Math.abs(change))}` : ""}</em></span>
@@ -232,8 +253,10 @@ function Agents({ id, calls, at }: { id: string; calls: DeepCall[]; at: number }
     };
     return (detail?.session.sessionId === id ? detail.agents : [])
       .filter((a): a is AgentRow & { startedAt: number } => a.startedAt !== null)
-      .map((a) => ({ a, from: Math.max(0, callAt(a.startedAt) - 1), to: Math.max(callAt(a.startedAt), callAt(a.lastActivityAt ?? a.startedAt)) }));
-  }, [detail, calls, id]);
+      .map((a) => ({ a, from: Math.max(0, callAt(a.startedAt) - 1), to: Math.max(callAt(a.startedAt), callAt(a.lastActivityAt ?? a.startedAt)) }))
+      // The dearest first; the bars show when each one ran.
+      .sort((x, y) => (showCost ? (y.a.costUsd ?? 0) - (x.a.costUsd ?? 0) : 0));
+  }, [detail, calls, id, showCost]);
   const children = detail?.session.sessionId === id ? detail.children : [];
   if (!rows.length && !children.length) return null;
   const shown = all ? rows : rows.slice(0, 6);
@@ -243,12 +266,19 @@ function Agents({ id, calls, at }: { id: string; calls: DeepCall[]; at: number }
         <>
           <h2>{plural(rows.length, "agent")} worked for this session</h2>
           <ul>
+            <li className="self">
+              <span className="name">The session itself</span>
+              <span className="track"><i style={{ left: 0, width: "100%" }} /></span>
+              <span className="num">{plural(calls.length, "call")}</span>
+              {showCost && <span className="num cost">{usd(detail!.session.costUsd)}</span>}
+            </li>
             {shown.map(({ a, from, to }) => (
               <li key={a.agentId}>
                 <a className={at >= from && at <= to ? "on" : ""} {...linkTo(sessionUrl(id, { agent: a.agentId }))}>
-                  <span className="name">{a.description ?? a.agentType ?? "Agent"}</span>
+                  <span className="name">{agentName(a)}</span>
                   <span className="track"><i style={{ left: `${(from / calls.length) * 100}%`, width: `max(6px, ${((to - from) / calls.length) * 100}%)` }} /></span>
-                  <span className="num mute">{plural(a.apiCalls, "call")}{showCost && a.costUsd !== null ? `, ${usd(a.costUsd)}` : ""}</span>
+                  <span className="num mute">{plural(a.apiCalls, "call")}</span>
+                  {showCost && <span className="num cost">{usd(a.costUsd)}</span>}
                 </a>
               </li>
             ))}
@@ -312,12 +342,12 @@ function Moment({ call, calls, tools, events, file, plain }: { call: DeepCall; c
       {heard.map((e) => <blockquote key={e.line} className={e.kind}><span className="small mute">{e.kind === "prompt" ? "You wrote" : e.kind === "auto" ? "Claude Code sent" : e.kind === "retry" ? "The API had to be tried again" : e.kind === "pr" ? "Linked" : "Error"}</span>{e.label}</blockquote>)}
       <h2 className="says">{call.say ?? (plain ? "No words in this reply" : mine.length ? "Claude used its tools without a word" : "Claude was thinking")}</h2>
       <div className="facts small">
-        <Fact name="Reused">{tokens(call.read)}</Fact>
-        <Fact name="New">{tokens(call.input + call.write)}</Fact>
-        <Fact name="Written" title={call.thinking ? `${exact(call.thinking)} of them thinking` : undefined}>{tokens(call.output)}</Fact>
-        {took !== null && <Fact name="Claude took">{span(took)}</Fact>}
-        {toolTime !== null && <Fact name="Tools took">{span(toolTime)}</Fact>}
-        {call.cost && <Fact name="Cost">{usd(sum(call.cost))}</Fact>}
+        <Fact name={CALL.reused[0]} tip={CALL.reused[1]}>{tokens(call.read)}</Fact>
+        <Fact name={CALL.fresh[0]} tip={CALL.fresh[1]}>{tokens(call.input + call.write)}</Fact>
+        <Fact name={CALL.written[0]} tip={`${CALL.written[1]}${call.thinking ? ` ${exact(call.thinking)} of them were thinking.` : ""}`}>{tokens(call.output)}</Fact>
+        {took !== null && <Fact name={CALL.took[0]} tip={CALL.took[1]}>{span(took)}</Fact>}
+        {toolTime !== null && <Fact name={CALL.tools[0]} tip={CALL.tools[1]}>{span(toolTime)}</Fact>}
+        {call.cost && <Fact name="Cost" tip="This call at the API list price.">{usd(sum(call.cost))}</Fact>}
       </div>
       {call.cost && <CauseStrip cost={call.cost} />}
       {reason && !plain && <p className="why">{reason}</p>}

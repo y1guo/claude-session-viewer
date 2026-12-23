@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 
 const BASE = "/next";
-export type View = "now" | "sessions" | "session" | "map" | "spend" | "setup";
+export type View = "now" | "sessions" | "session" | "map" | "spend" | "setup" | "settings" | "guide";
 export interface Route {
   view: View;
   id: string | null;
@@ -21,7 +21,7 @@ export function parseRoute(url: string): Route {
   const [view = "", id = "", tab = ""] = path.slice(BASE.length + 1).split("/");
   const params = new URLSearchParams(query);
   if (view === "session" && id) return { view, id: decodeURIComponent(id), records: tab === "records", params };
-  const known = (["sessions", "map", "spend", "setup"] as const).find((v) => v === view);
+  const known = (["sessions", "map", "spend", "setup", "settings", "guide"] as const).find((v) => v === view);
   return { view: known ?? "now", id: null, records: false, params };
 }
 

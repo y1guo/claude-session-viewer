@@ -30,6 +30,8 @@ export function classicUrl(address: string): string {
     case "map": return toUrl({ ...DEFAULTS, view: "map" });
     case "spend":
     case "setup": return toUrl({ ...DEFAULTS, view: "insights" });
+    case "settings":
+    case "guide": return toUrl(DEFAULTS);
     default: return toUrl({ ...DEFAULTS, view: "timeline" });
   }
 }

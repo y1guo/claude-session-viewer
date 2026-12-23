@@ -215,14 +215,14 @@ export function Landscape({ calls, tools, events, at, onAt, layer, limit }: { ca
         <div className="prompts" role="group" aria-label="Your messages">
           {prompts.map((e) => {
             const px = x(e.seq);
-            return px < -2 || px > width ? null : <button key={e.line} style={{ left: px }} aria-label={`Message at call ${e.seq + 1}: ${e.label.slice(0, 80)}`} title={e.label} onClick={() => onAt(e.seq)} />;
+            return px < -2 || px > width ? null : <button key={e.line} style={{ left: px }} aria-label={`Message at call ${e.seq + 1}: ${e.label.slice(0, 80)}`} data-tip={e.label} onClick={() => onAt(e.seq)} />;
           })}
         </div>
       )}
       <input className="scrub" type="range" min={0} max={Math.max(0, n - 1)} value={at} onChange={(e) => onAt(Number(e.target.value))} aria-label="Call" aria-valuetext={`Call ${at + 1} of ${n}`} />
       <div className="zoom">
-        <button className="btn" aria-label="Zoom out" disabled={b - a >= n} onClick={() => zoom(2.2, at)}>−</button>
-        <button className="btn" aria-label="Zoom in" disabled={b - a <= Math.min(12, n)} onClick={() => zoom(1 / 2.2, at)}>+</button>
+        <button className="btn" aria-label="Zoom out" data-tip="Show more calls" disabled={b - a >= n} onClick={() => zoom(2.2, at)}>−</button>
+        <button className="btn" aria-label="Zoom in" data-tip="Show fewer calls, larger" disabled={b - a <= Math.min(12, n)} onClick={() => zoom(1 / 2.2, at)}>+</button>
         {b - a < n - 0.5 && <button className="btn" onClick={() => move(0, n)}>Show all</button>}
       </div>
     </div>

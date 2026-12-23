@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import type { SetupItem, SetupResponse } from "../../shared/deep.js";
 import { useApi, useApp, type Source } from "../data.js";
+import { CALL } from "../glossary.js";
 import { exact, hardlyUsed, isBuiltIn, plural, sum, tokens, usd } from "../format.js";
 import { useRoute } from "../route.js";
 import { Empty, Fact, Head, Loading, pct, Problem, Say, SourceButton, Swatch } from "../ui.js";
@@ -41,9 +42,9 @@ export function Setup(): JSX.Element {
   return (
     <>
       <Head
-        title={d ? <Say plain="Setup">{`${tokens(Math.round(perCall(items)))} tokens before anyone says a word`}</Say> : "Setup"}
+        title={d ? <Say plain="Overhead">{`${tokens(Math.round(perCall(items)))} tokens before anyone says a word`}</Say> : "Overhead"}
         aside={<>
-          {d && <Fact name="Calls">{exact(d.calls)}</Fact>}
+          {d && <Fact name="Calls" tip={CALL.call[1]}>{exact(d.calls)}</Fact>}
           <SourceButton source={() => source(showCost)} />
         </>}
       >
@@ -64,7 +65,7 @@ export function Setup(): JSX.Element {
                   <li key={i.id} className={on ? "" : "off"}>
                     {isBuiltIn(i) ? <span className="lock mute small">Always</span> : <button className="toggle" role="switch" aria-checked={on} aria-label={i.name} onClick={() => flip(i.id)}><i aria-hidden="true" /></button>}
                     <div className="what">
-                      <span className="name"><Swatch of={i.layer} /><b title={i.name}>{i.name.startsWith("/") ? i.name.split("/").slice(-2).join("/") : i.name}</b></span>
+                      <span className="name"><Swatch of={i.layer} /><b data-tip={i.name}>{i.name.startsWith("/") ? i.name.split("/").slice(-2).join("/") : i.name}</b></span>
                       <span className="mute small">
                         {i.detail}. {i.used === null ? `Loaded in ${plural(i.loaded, "transcript")}` : i.used ? `Used in ${exact(i.used)} of ${plural(i.loaded, "transcript")}` : `Never used in ${plural(i.loaded, "transcript")}`}
                         {i.children && <button className="quiet" aria-expanded={open === i.id} onClick={() => setOpen(open === i.id ? null : i.id)}>{open === i.id ? "Hide its tools" : `Its ${plural(i.children.length, "tool")}`}</button>}

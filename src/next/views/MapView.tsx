@@ -43,8 +43,8 @@ export function MapView({ params }: { params: URLSearchParams }): JSX.Element {
       <Head
         title={<Say plain="Recorded links between sessions">Who started whom</Say>}
         aside={<>
-          <Fact name="Linked sessions">{d?.sessions.length ?? "…"}</Fact>
-          <Fact name="Agents">{agents}</Fact>
+          <Fact name="Linked sessions" tip="Sessions that started another one, or were started by one.">{d?.sessions.length ?? "…"}</Fact>
+          <Fact name="Agents" tip="Helpers that a session started inside itself. Each has a transcript of its own.">{agents}</Fact>
           <SourceButton source={() => source(showCost)} />
         </>}
       >
@@ -115,7 +115,7 @@ function Dots({ s }: { s: LineageSession }): JSX.Element {
   return (
     <span className="dots">
       {list.slice(0, DOTS).map((a) => (
-        <a key={a.agentId} {...linkTo(sessionUrl(s.sessionId, { agent: a.agentId }))} title={`${a.description ?? a.agentType ?? "Agent"}, ${plural(a.apiCalls, "call")}${!showCost || a.costUsd === null ? "" : `, ${usd(a.costUsd)}`}`} aria-label={a.description ?? "Agent"}>
+        <a key={a.agentId} {...linkTo(sessionUrl(s.sessionId, { agent: a.agentId }))} data-tip={`${a.description ?? a.agentType ?? "Agent"}, ${plural(a.apiCalls, "call")}${!showCost || a.costUsd === null ? "" : `, ${usd(a.costUsd)}`}`} aria-label={a.description ?? "Agent"}>
           <i style={{ width: size(a), height: size(a) }} />
         </a>
       ))}

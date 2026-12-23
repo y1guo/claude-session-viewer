@@ -2,13 +2,14 @@ import type { SessionMetrics } from "../shared/deep.js";
 import type { SessionRow } from "../shared/types.js";
 import { duration } from "../web/format.js";
 import { useApp, type Figure } from "./data.js";
+import { TERMS } from "./glossary.js";
 import { exact, plural, tokens, usd } from "./format.js";
 
 export type Metric = "cost" | "rebuilt" | "compactions" | "active";
 interface Cell { main: string; small: string; title?: string }
 interface Column {
   key: Metric;
-  name: string;
+  term: (typeof TERMS)[keyof typeof TERMS];
   value: (s: SessionRow, m: SessionMetrics | undefined) => number;
   cell: (s: SessionRow, m: SessionMetrics | undefined) => Cell;
 }
@@ -21,16 +22,16 @@ function part(n: number, of: number): string {
 const byAgents = (s: SessionRow): number => Math.max(0, (s.rollup.costUsd ?? 0) - (s.costUsd ?? 0));
 
 const COST: Column = {
-  key: "cost", name: "Cost",
+  key: "cost", term: TERMS.cost,
   value: (s) => s.rollup.costUsd ?? 0,
   cell: (s) => ({
     main: usd(s.rollup.costUsd),
-    small: byAgents(s) ? `${part(byAgents(s), s.rollup.costUsd!)} agents` : "",
-    title: `At API list prices${s.rollup.agentCount ? `. ${plural(s.rollup.agentCount, "agent")} cost ${usd(byAgents(s))} of it` : ""}`,
+    small: byAgents(s) ? `${usd(s.costUsd)} itself` : "",
+    title: `At API list prices${s.rollup.agentCount ? `. ${plural(s.rollup.agentCount, "agent")} cost ${usd(byAgents(s))} of it, or ${part(byAgents(s), s.rollup.costUsd ?? 0)}` : ""}`,
   }),
 };
 const rebuilt = (showCost: boolean): Column => ({
-  key: "rebuilt", name: "Rebuilding",
+  key: "rebuilt", term: TERMS.rebuilt,
   value: (_, m) => (showCost ? m?.lost : m?.again) ?? 0,
   cell: (s, m) => {
     if (!m) return { main: "", small: "" };
@@ -41,12 +42,12 @@ const rebuilt = (showCost: boolean): Column => ({
 });
 /** Stands in for rebuilding, which is an interpretation. */
 const CACHED: Column = {
-  key: "rebuilt", name: "From cache",
+  key: "rebuilt", term: TERMS.cached,
   value: (_, m) => (m?.sent ? m.read / m.sent : 0),
   cell: (_, m) => (m ? { main: part(m.read, m.sent), small: "", title: `${exact(m.read)} of ${exact(m.sent)} tokens` } : { main: "", small: "" }),
 };
 const COMPACTED: Column = {
-  key: "compactions", name: "Compactions",
+  key: "compactions", term: TERMS.compactions,
   value: (_, m) => m?.compactions ?? 0,
   cell: (s, m) => ({
     main: m ? (m.compactions ? exact(m.compactions) : "None") : "",
@@ -55,7 +56,7 @@ const COMPACTED: Column = {
   }),
 };
 const ACTIVE: Column = {
-  key: "active", name: "Active time",
+  key: "active", term: TERMS.active,
   value: (s) => s.activeSeconds,
   cell: (s) => {
     const whole = ((s.lastActivityAt ?? 0) - (s.startedAt ?? 0)) / 1000;
@@ -76,8 +77,8 @@ export function MetricHeads({ sort, onSort }: { sort?: string; onSort?: (m: Metr
   return (
     <>
       {useColumns().map((c) => (
-        <span key={c.key} className="r metric">
-          {onSort ? <button aria-pressed={sort === c.key} title={`Highest ${c.name.toLowerCase()} first`} onClick={() => onSort(c.key)}>{c.name}</button> : c.name}
+        <span key={c.key} className="r metric" data-tip={onSort ? undefined : `${c.term.name}\n${c.term.tip}`}>
+          {onSort ? <button aria-pressed={sort === c.key} data-tip={`${c.term.name}\n${c.term.tip} Press to put the highest first.`} onClick={() => onSort(c.key)}>{c.term.name}</button> : c.term.name}
         </span>
       ))}
     </>
@@ -90,8 +91,8 @@ export function Metrics({ of: s, more }: { of: SessionRow; more: SessionMetrics 
       {useColumns().map((c) => {
         const { main, small, title } = c.cell(s, more);
         return (
-          <span key={c.key} className="r metric num" title={title}>
-            <span className="vh">{`${c.name} `}</span>
+          <span key={c.key} className="r metric num" data-tip={title}>
+            <span className="vh">{`${c.term.name} `}</span>
             {main === "None" ? <span className="mute">None</span> : main}
             <small>{small}</small>
           </span>
@@ -101,10 +102,4 @@ export function Metrics({ of: s, more }: { of: SessionRow; more: SessionMetrics 
   );
 }
 
-export const metricFigures = (showCost: boolean, plain: boolean): Figure[] => [
-  ...(showCost ? [{ tag: "Calculated" as const, name: "Cost", how: "Every token at the API list price, agents included, and the part of it that the agents cost. A subscription is not billed this way." }] : []),
-  plain ? { tag: "Calculated", name: "From cache", how: "The tokens read from the cache, of all tokens sent, agents included." }
-    : { tag: "Interpretation", name: "Rebuilding", how: "What was paid again for text that the cache had held and lost, mostly because a session went on after a pause. Agents are included." },
-  { tag: "Recorded", name: "Compactions", how: "How many times a summary replaced the conversation because the context was full, or on request. Each one is paid for: the summary is written, and what was lost is often read again. Below it is the largest context of any call. Auto-compaction keeps that near one limit in long sessions, so one far above the others went without it. Agents are not included in either." },
-  { tag: "Calculated", name: "Active time", how: "The gaps between messages, leaving out every gap longer than the configured limit, which is five minutes unless you changed it. Below it is the time from the first message to the last, pauses included." },
-];
+export const metricFigures = (showCost: boolean, plain: boolean): Figure[] => [...(showCost ? [TERMS.cost] : []), plain ? TERMS.cached : TERMS.rebuilt, TERMS.compactions, TERMS.active];

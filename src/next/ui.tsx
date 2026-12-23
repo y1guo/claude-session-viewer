@@ -2,7 +2,7 @@ import { useMemo, type CSSProperties, type MouseEvent, type ReactNode } from "re
 import type { CauseSplit, Lane, LayerKey, Scale } from "../shared/deep.js";
 import { CAUSES } from "../shared/deep.js";
 import type { SessionRow } from "../shared/types.js";
-import { prefetch, useApp, type Figure, type Source } from "./data.js";
+import { prefetch, useApp, type Source } from "./data.js";
 import { CAUSE, plainSplit, sum, tokens, usd } from "./format.js";
 import { go, sessionUrl } from "./route.js";
 
@@ -26,8 +26,8 @@ export function Head({ title, children, aside }: { title: ReactNode; children?: 
   );
 }
 
-export const Fact = ({ name, children, title }: { name: string; children: ReactNode; title?: string }): JSX.Element => (
-  <dl className="fact" title={title}>
+export const Fact = ({ name, children, tip }: { name: string; children: ReactNode; tip?: string }): JSX.Element => (
+  <dl className="fact" data-tip={tip}>
     <dt>{name}</dt>
     <dd>{children}</dd>
   </dl>
@@ -36,13 +36,13 @@ export const Fact = ({ name, children, title }: { name: string; children: ReactN
 export function SourceButton({ source }: { source: () => Source }): JSX.Element {
   const { openSource } = useApp();
   return (
-    <button className="btn src" onClick={() => openSource(source())}>
+    <button className="btn src" data-tip="Where the numbers on this page come from, and which are recorded, calculated or estimated." onClick={() => openSource(source())}>
       <i aria-hidden="true">{"{ }"}</i>Source
     </button>
   );
 }
 
-export function Segments<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }): JSX.Element {
+export function Segments<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, ReactNode][]; onChange: (v: T) => void }): JSX.Element {
   return (
     <div className="seg" role="group" aria-label={label}>
       {options.map(([v, name]) => (
@@ -67,7 +67,7 @@ export function CauseStrip({ cost: whole, of = sum(whole) }: { cost: CauseSplit;
   const cost = plain ? plainSplit(whole) : whole;
   return (
     <span className="strip" role="img" aria-label={CAUSES.filter((k) => !plain || k !== "redo").map((k, i) => `${CAUSE[k].name} ${usd(cost[i])}`).join(", ")} style={{ width: `${of ? (sum(cost) / of) * 100 : 0}%` }}>
-      {CAUSES.map((k, i) => (cost[i]! > 0 ? <i key={k} className={`c-${k}`} style={{ flexGrow: cost[i]! / sum(cost) }} title={`${CAUSE[k].name} ${usd(cost[i])}`} /> : null))}
+      {CAUSES.map((k, i) => (cost[i]! > 0 ? <i key={k} className={`c-${k}`} style={{ flexGrow: cost[i]! / sum(cost) }} data-tip={`${CAUSE[k].name} ${usd(cost[i])}`} /> : null))}
     </span>
   );
 }
@@ -116,11 +116,6 @@ export const replayPath = (id: string, agent: string | null): string => `next/re
 
 /** How much taller than normal a drawing is. Ordinary sessions all come out at 1. */
 export const tallness = (peak: number, full: number): number => (peak > full * 1.01 ? peak / full : 1);
-/** For the "Source" panels of the pages that draw sessions in rows. */
-export const HEIGHTS: Figure = {
-  tag: "Recorded", name: "Heights",
-  how: "The tokens sent in each call, all on one scale. A row of normal height is full where your sessions are usually compacted, taken from the latest automatic compactions; with fewer than three of them, from the auto-compact window in Claude’s settings; without that, from the largest context there is. A session that went further gets a taller row, with a dashed line at the normal height.",
-};
 export const scaleText = ({ full, from }: Scale): string => (from === "largest" ? `the largest context, ${tokens(full)} tokens` : `${tokens(full)} tokens, where sessions are ${from === "setting" ? "set to be" : "usually"} compacted`);
 
 const W = 600;
@@ -166,12 +161,12 @@ export function LaneShape({ lane, from, to, full }: { lane: Lane; from: number; 
   return <Bands points={points} full={full} tall={tallness(Math.max(0, ...points.map((p) => p[2])), full)} />;
 }
 
-const STATE: Record<SessionRow["live"], { name: string; className: string }> = {
-  busy: { name: "Working", className: "working" },
-  idle: { name: "Your turn", className: "waiting" },
-  running: { name: "Open", className: "open" },
-  recent: { name: "Active recently", className: "open" },
-  ended: { name: "Closed", className: "" },
+export const STATE: Record<SessionRow["live"], { name: string; className: string; what: string }> = {
+  busy: { name: "Working", className: "working", what: "Claude is busy, or waits for you to allow something. Claude Code does not record which." },
+  idle: { name: "Your turn", className: "waiting", what: "Claude has finished and the session is open." },
+  running: { name: "Open", className: "open", what: "A program runs this session, for example through the Agent SDK." },
+  recent: { name: "Active recently", className: "open", what: "Something was written in the last five minutes, but Claude Code does not list the session as open." },
+  ended: { name: "Closed", className: "", what: "No longer open. It can still be resumed." },
 };
 export function State({ of, children }: { of: SessionRow; children?: ReactNode }): JSX.Element {
   return (

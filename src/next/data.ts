@@ -52,6 +52,7 @@ interface AppState {
   byId: Map<string, SessionRow>;
   /** Interpretations are switched off. */
   plain: boolean;
+  setPlain: (plain: boolean) => void;
   showCost: boolean;
   openSource: (s: Source) => void;
 }

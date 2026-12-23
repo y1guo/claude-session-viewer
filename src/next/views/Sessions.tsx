@@ -3,11 +3,12 @@ import type { DaysResponse, MetricsResponse, ShapesResponse } from "../../shared
 import type { SessionRow } from "../../shared/types.js";
 import { Choice } from "../Choice.js";
 import { useApi, useApp, type Source } from "../data.js";
+import { TERMS } from "../glossary.js";
 import { clock, dayName, exact, plural, relative, tokens, usd } from "../format.js";
 import { useWidth } from "../Landscape.js";
 import { metricFigures, MetricHeads, Metrics, useColumns } from "../Metrics.js";
 import { useKept } from "../route.js";
-import { Empty, Head, HEIGHTS, Loading, Problem, Say, scaleText, sessionLink, Shape, SourceButton, State, tallness } from "../ui.js";
+import { Empty, Head, Loading, Problem, Say, scaleText, sessionLink, Shape, SourceButton, State, tallness } from "../ui.js";
 
 const SORTS = [
   ["recent", "Newest first"], ["cost", "Highest cost"], ["rebuilt", "Most rebuilding"], ["compactions", "Most compactions"], ["peak", "Largest peak context"], ["active", "Longest active time"],
@@ -16,7 +17,7 @@ const source = (showCost: boolean, plain: boolean): Source => ({
   title: "Every session, and when it ran",
   figures: [
     { tag: "Recorded", name: "Ridges", how: "The number of calls to Claude in each quarter of an hour, agents included, smoothed a little for the drawing. The label counts the hour you point at exactly." },
-    HEIGHTS,
+    TERMS.heights,
     { tag: "Estimated", name: "Colors", how: "Each call’s exact total divided between tool results, the conversation, and the setup, by length." },
     ...metricFigures(showCost, plain),
   ],
@@ -78,8 +79,8 @@ export function Sessions(): JSX.Element {
       {rows.length ? (
         <>
           <div className="lanehead stick">
-            <button aria-pressed={sort === "recent"} title="Newest first" onClick={() => setOrder("")}>Last active</button>
-            <span className="drawn" title={shapes.data ? `The height of a normal row is ${scaleText(shapes.data.scale)}` : undefined}>{`Context, first call to last${shapes.data ? `, full at ${tokens(shapes.data.scale.full)}` : ""}`}</span>
+            <button aria-pressed={sort === "recent"} data-tip="Press to put the newest first." onClick={() => setOrder("")}>Last active</button>
+            <span className="drawn" data-tip={shapes.data ? `Context, call by call\nEach step is one call, and its height is what was sent. A normal row is full at ${scaleText(shapes.data.scale)}.` : undefined}>{`Context, first call to last${shapes.data ? `, full at ${tokens(shapes.data.scale.full)}` : ""}`}</span>
             <MetricHeads sort={sort} onSort={setOrder} />
           </div>
           <List rows={rows} drawn={shapes.data} metrics={metrics.data} />
