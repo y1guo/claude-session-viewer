@@ -3,7 +3,7 @@
 Status: **M1 implemented** (2026-09-01) · Author: drafted with Claude Opus 5
 Repo decision: **resolved — new repo** (`y1guo/claude-session-viewer`), see §2.
 Sections marked *(as built)* were revised after implementation, where measurement
-contradicted the original plan. M2–M6 are still ahead; see §8.
+contradicted the original plan. §8 says which milestones are done.
 
 A localhost web service that indexes `~/.claude/` and shows every Claude Code session:
 sortable table, subagent hierarchy, live/idle status, timeline visualization, and
@@ -325,6 +325,7 @@ CREATE TABLE session (
 );
 CREATE INDEX session_last ON session(last_activity_at DESC);
 CREATE INDEX session_group ON session(project_group);
+CREATE INDEX session_parent ON session(parent_session_id);
 
 CREATE TABLE agent (
   agent_id         TEXT PRIMARY KEY,
@@ -456,11 +457,12 @@ Rules the implementation must hold to:
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/sessions?from&to&group&sort&dir&q&limit&offset` | table rows, server-sorted/filtered *(as built: `offset` paging; no `status` filter yet — liveness is computed after the query, so filtering on it is M2)* |
+| `GET /api/sessions?from&to&group&sort&dir&q&live&limit&offset` | table rows, server-sorted/filtered *(as built: `offset` paging; `live=1` keeps only sessions with a running process)* |
 | `GET /api/sessions/:id` | one session + its agent tree + model / effort / calls / cost per agent + per-request series + API errors |
 | `GET /api/timeline?from&to&group` | bars for the Gantt (sessions + nested agents) |
 | `GET /api/stats?from&to&bucket=hour\|day\|week\|month&group&by=model\|group` | bucketed aggregates |
 | `GET /api/lineage?from&group` | *(as built)* sessions joined by a recorded link, plus a count of those without one (§12) |
+| `GET /api/status` | *(as built)* index size and the last pass, for checking by hand; the UI does not use it |
 | `GET /api/live` | current `sessions/*.json` ∩ live pids |
 | `GET /api/events` (SSE) | *(as built)* named event `reindexed` with `{scope, parsed, ms}`; the client marks that there is something new and refetches when the reader refreshes (§6.1) |
 
@@ -664,7 +666,7 @@ ones. Note the corpus is ~1,980 *sessions* across ~6,200 transcript **files**; t
 difference is ~4,230 subagent transcripts. **Done.**
 
 **M2 — Live dashboard.** *(polling + SSE + the busy/idle dot landed with M1.)* Remaining:
-the standalone `/live` view (§6.2), and filtering/pinning the table by live status.
+the standalone `/live` view (§6.2). Open sessions are pinned first in the list.
 
 **M3 — Overview (now Insights).** *(Done.)* `/api/stats` with hour/day/week/month bucketing, cost
 estimation, and the Overview tab: hero cost figure, six stat tiles, context-re-read and
@@ -686,12 +688,12 @@ when the session began before the window, so clipping is visible rather than sil
 misleading; and the render is **capped at 400 sessions** with the omitted count shown,
 because a Gantt with thousands of bars is neither readable nor fast.
 
-**M5 — Polish & portability.** Config loading + group rules, `config.example.json`,
+**M5 — Polish & portability.** *(Config, presets, README and the LaunchAgent are in.)* Config loading + group rules, `config.example.json`,
 presets, keyboard nav, README, launchd plist. Verify a **zero-config** run produces
 sensible groups and titles on a machine that is not Yi's — no hardcoded paths anywhere in
 the shipped defaults.
 
-**M6 — Enrichers (optional).** The §4.4 contract plus the multica entry in
+**M6 — Enrichers (optional).** *(Done.)* The §4.4 contract plus the multica entry in
 `config.example.json`, disabled. Only worth building if the id-only titles from M1 prove
 annoying in practice.
 
@@ -917,15 +919,8 @@ CREATE VIRTUAL TABLE msg_fts USING fts5(
 
 - **The index becomes as sensitive as `~/.claude`.** It will hold the full text of every
   prompt and reply outside the directory it came from. §7 already binds to 127.0.0.1 with
-  no auth and no outbound calls; this raises the stakes on all three, and the state dir
-  should be created `0700`.
-- **A schema bump rebuilds everything, and used to destroy enrichment.** *(Fixed in
-  `SCHEMA_VERSION` 8: `carryTitles` / `restoreTitles` in `db.ts`.)*
-  Observed on 2026-09-15: restarting the service onto `SCHEMA_VERSION = 7` dropped the
-  tables, and with them all 2,630 `enriched_title` values, which then refetch from an
-  external CLI at 200 per 2 minutes — ~25 minutes of degraded titles. Enriched titles come
-  from a *service*, not from the transcripts, so a transcript-schema change must
-  carry them over.
+  no auth and no outbound calls; this raises the stakes on all three. `openDb`
+  creates the state dir `0700` and keeps the database files `0600`.
 - **Ranking is where this feature will be judged**, and it is the part with no obviously
   correct answer. Tune it against real queries on the real corpus, not synthetic ones.
 
@@ -1061,7 +1056,7 @@ to a session, and within-session hits become ticks on the timeline (§10.9 S3).
 ### 11.5 Risks
 
 - **580k rows and a new table mean another `SCHEMA_VERSION` bump**, which
-  re-indexes everything once. Enriched titles survive it (§10.8).
+  re-indexes everything once. Enriched and desktop titles survive it.
 - **Offsets rot if a transcript is ever rewritten** rather than appended. §1 observed only
   appends, but the indexer must verify: if a file's size shrank or its prefix hash changed,
   drop and re-scan its messages rather than trusting stored offsets.

@@ -4,11 +4,11 @@ Written 2026-09-01 by Claude Opus 5, at the end of the investigation/design pass
 `~/GitHub/y1guo/coding-agent-configs`. This note exists so the next agent does not
 re-derive what has already been verified.
 
-## Current phase: M1 is built and reviewed; M2–M6 are open
+## Current phase: M1, M3, M4 and M6 are built
 
-Milestone 1 (indexer, SQLite, rollups, liveness, `/api/sessions`, React table) is
-implemented and running, plus two things pulled forward at Yi's request: live polling with
-SSE (M2) and the optional enricher (M6). 52 tests pass.
+The indexer, the Sessions, Map, Timeline and Insights views, live polling with SSE, the
+optional enricher and the desktop app's titles are running. Of M2, the separate `/live`
+dashboard is open; see `design.md` §8.
 
 A six-lane self-check ran against the M1 diff and its findings were applied — including
 three metric bugs that reproduce (accumulators not reset on rewrite, start/last-activity
@@ -22,15 +22,15 @@ plan; those are the truth, not the surrounding prose.
 
 - **New repo**, this one. Rationale in `design.md` §2. Not up for re-litigation.
 - **Stack**: TypeScript end to end — Node + Hono backend, SQLite (`better-sqlite3`),
-  Vite + React + TanStack Table frontend, Recharts for standard charts, hand-rolled SVG
-  for the timeline, chokidar for watching. Reasoning in `design.md` §3.
+  Vite + React frontend, hand-rolled SVG charts, polling instead of a file watcher (see the
+  traps below). `design.md` §3 has the original reasoning.
 - **Architecture**: one process; indexer → SQLite → Hono API → React SPA served from the
   same origin; SSE to signal index changes (the page waits for the reader, `design.md` §6.1). `design.md` §4.
 - **Metric definitions are pinned** in `design.md` §5. Do not invent your own — the
   whole point of that section is that this class of tool lies to you if the definitions
   drift.
 - **v1 non-goals**: transcript reading/search, any write or delete action, multi-machine
-  aggregation, auth, dollar-cost estimation. `design.md` §6.4.
+  aggregation, auth. `design.md` §6.5. Cost estimates were added later, at list prices.
 
 ## Scoping answers (2026-09-01)
 
@@ -201,8 +201,8 @@ indexer, run `npm test` — these are the cases that matter:
   dies). Polling replaced it. Don't reintroduce a recursive watcher.
 - **The context limit is per session, from config.** Hardcoding 200k in the UI made every
   percentage wrong for anyone running a long-context model.
-- **Enriched titles must survive a schema rebuild.** They come from a slow external service,
-  not the transcripts, so `db.ts` carries them over (`carryEnrichment` / `restoreEnrichment`).
+- **Enriched and desktop titles must survive a schema rebuild.** They do not come from the
+  transcripts, so `db.ts` carries them over (`carryTitles` / `restoreTitles`).
 - **`procStart` has no time zone.** Claude Code moved from local time to UTC, and an exact
   string match then reported every open session as closed.
 
