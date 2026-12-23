@@ -537,10 +537,12 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
   Per request, at the model's input price *p* (USD / MTok):
   `input·p + cache_write_5m·1.25p + cache_write_1h·2p + cache_read·r·p + output·o`,
   times 1.1 when `usage.inference_geo` is `"us"`, plus $0.01 per
-  `server_tool_use.web_search_requests`. `r` is 0.1, except 0.025 on Fable 5.1. When
-  `usage.speed` is `"fast"` and the model has fast pricing (Opus 5, Opus 4.8), *p* and
+  `server_tool_use.web_search_requests`. `r` is 0.1, except 0.025 on
+  Fable 5.1 and 5.2 and 0.05 on Opus and Sonnet 5.5 and 5.6. When `usage.speed` is
+  `"fast"` and the model has fast pricing (Fable 5.2, Opus 5.6, 5.5, 5 and 4.8), *p* and
   *o* are the fast rates, with the cache multipliers stacking on top; on other models
-  fast bills at standard rates. 1-hour writes are
+  fast bills at standard rates. On Haiku 5.5 a prompt over 100,000 tokens has its own *p*
+  and *o*. The table is `DEFAULT_PRICING` in `src/server/pricing.ts`. 1-hour writes are
   `usage.cache_creation.ephemeral_1h_input_tokens`; 5-minute writes are the rest of
   `cache_creation_input_tokens`, so a response without that breakdown is all 5-minute
   writes, the API default. Claude Code writes the main agent's cache with a 1-hour TTL and
@@ -945,7 +947,7 @@ exists.
   time, for sessions matching X". This is token investigation at corpus scale, so it
   ranks higher for Yi than its number suggests.
 
-## 11. The message layer (specified 2026-09-15, not yet scheduled)
+## 11. The message layer (specified 2026-09-15, built differently, see §13)
 
 §10 set out to design a search box and found a deeper gap: the index stores *metrics about*
 messages and, apart from `first_prompt`, **no messages**. Both jobs in §10.2 stop at that
@@ -1085,3 +1087,71 @@ folder are normal here, so a guess would often be wrong and look just like a fac
   is about 300 of 366.
 - `GET /api/lineage` returns the linked sessions in range together with their ancestors, and
   how many sessions had no link.
+
+---
+
+## 13. The deep index and /next *(as built, 2026-12-23)*
+
+`/next` is a second interface on the same server. It answers from a second database,
+`deep.db`, so the first one keeps its schema and its speed, and either can be deleted alone.
+Code: `src/server/deep/`, `src/next/`, types in `src/shared/deep.ts`.
+
+### 13.1 Claude Code records what it sends
+
+Since 2.1.300 a transcript holds the requests themselves, which makes §11.3's attribution by
+growth unnecessary:
+
+| Record | Holds |
+|---|---|
+| `api-request-shape` | the system prompt and every tool definition, once per `shapeHash` |
+| `api-request-blob` | a message that has no row of its own |
+| `api-request` | `base` (an earlier request), how many of its messages to `keep`, and the hashes of the messages added (`tail`) |
+
+A message's hash is the SHA-256 of its role and content as JSON with sorted keys. Messages
+built from several rows (the blocks of one reply, results that arrive together) are hashed
+joined, and a reply also without its thinking. With that, a call's full message list can be
+rebuilt. What cannot be matched is counted as missing and shown as such.
+
+### 13.2 What is exact and what is not
+
+- The tokens of a call are recorded. Their split into layers and parts is **estimated**: the
+  total is divided in proportion to characters.
+- Without recorded requests the known text is counted from the rows, and the rest is
+  attributed to Claude Code's instructions and tools together.
+- An image counts as 5,000 characters.
+
+### 13.3 Where the money goes
+
+Each call's cost is `costOf` (§5), divided without a remainder:
+
+| Part | Is |
+|---|---|
+| Carrying | cache reads |
+| New material | input and cache writes, less what is rebuilding |
+| Writing | output and web searches |
+| Rebuilding | input and cache writes for text the cache had held |
+
+A call rebuilds when the previous context was over 20,000 tokens and less than half of it was
+read from the cache. What counts as rebuilt is the part of the previous context that was not
+read, and never more than the call sent outside the cache. The cause is the first that applies: compaction (which counts as new
+material, since the summary is new), another model, another setup, a pause over an hour, a
+pause over five minutes, other. A forked transcript repeats its parent's calls; the first
+index decides whose they are, so both versions show the same totals.
+
+What a tool result cost to carry is its tokens at the cache-read price of every later call,
+up to the next compaction or the end of the range that is shown.
+
+### 13.4 How it stays fast
+
+- Only offsets are stored; text is read from the transcript when it is asked for.
+- One child process writes, the server reads. A process and not a worker thread, because
+  `tsx` cannot load TypeScript in a worker thread on every supported Node. If it ends, it is
+  started again, after a longer wait each time, and the pages say so meanwhile.
+- A growing file costs only its new bytes while its parser is in memory (20 minutes after the
+  last change, at most 64 files). Otherwise it is read again from the start, as is a
+  file that was replaced.
+- Search scans the files and sends hits as they are found; there is no text index.
+
+Measured on 1,112 transcripts and 2.5 GB: first read 10 s, `deep.db` 39 MB, replay 1–4 ms,
+one call's context 1–8 ms, spend under 200 ms, a full-text search 5 ms to the first hit and
+about 1 s to the end.
