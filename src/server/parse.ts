@@ -41,8 +41,11 @@ export interface FileDelta {
   entrypoint: string | null;
   requests: ParsedRequest[];
   apiErrors: ParsedApiError[];
-  /** Real prompts: `user` records that carry a `promptSource` (typed | slash | sdk). */
-  userTurns: number;
+  /**
+   * The record ids of prompts a person or program sent, not of tool results or automatic
+   * messages. Repeats are left in: a transcript can replay its own history.
+   */
+  turnIds: (string | null)[];
   firstTs: number | null;
   lastTs: number | null;
   /** Seconds of activity added by this chunk, given the caller's previous last timestamp. */
@@ -80,6 +83,7 @@ interface UsageBlock {
 
 interface Record_ {
   type?: string;
+  uuid?: string;
   timestamp?: string;
   sessionId?: string;
   cwd?: string;
@@ -87,6 +91,7 @@ interface Record_ {
   version?: string;
   entrypoint?: string;
   promptSource?: string;
+  origin?: { kind?: string } | null;
   isMeta?: boolean;
   aiTitle?: string;
   customTitle?: string;
@@ -146,7 +151,7 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
     entrypoint: null,
     requests: [],
     apiErrors: [],
-    userTurns: 0,
+    turnIds: [],
     firstTs: null,
     lastTs: null,
     activeSecondsDelta: 0,
@@ -262,8 +267,9 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
         // Records without promptSource are tool results, not turns. SDK sessions use
         // "sdk"; filtering to "typed" would report 0 turns for all of them.
         if (rec.promptSource) {
-          delta.userTurns++;
-          const injected = rec.isMeta === true || rec.promptSource === "system";
+          // Background-task reports are automatic even when they arrive as "sdk".
+          const injected = rec.isMeta === true || rec.promptSource === "system" || rec.origin?.kind === "task-notification";
+          if (!injected) delta.turnIds.push(rec.uuid ?? null);
           if (injected ? delta.introPrompt === null : delta.firstPrompt === null) {
             const t = textOf(rec.message?.content);
             if (t && injected) {

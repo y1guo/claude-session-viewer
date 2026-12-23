@@ -124,8 +124,8 @@ These are easy to get subtly wrong, so they are pinned (see `docs/design.md` §5
 - **Token spend** — kept and served as four separate series (input, cache-read,
   cache-creation, output), never summed into one number; they differ ~10× in cost. Insights
   charts all four.
-- **User turns** — `user` records that carry a `promptSource` (`typed`, `slash`, or
-  `sdk`). Records without one are tool results.
+- **User turns** — prompts a person or program sent (`promptSource` is `typed`, `slash`, or
+  `sdk`). Tool results and automatic messages, such as background-task reports, don't count.
 - **Active time** — the sum of gaps between records shorter than `activeGapSeconds`
   (default 5 min), so a session left open overnight doesn't read as an all-nighter.
 - **Own vs. rollup** — subagent transcripts live in separate files and never appear in

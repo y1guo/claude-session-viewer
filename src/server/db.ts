@@ -8,7 +8,7 @@ import { costOf } from "./pricing.js";
 export type DB = Database.Database;
 
 /** Bumping this drops and rebuilds the index — a full rebuild costs ~15s, so migrations aren't worth writing. */
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 const SCHEMA = `
 CREATE TABLE file (
@@ -50,6 +50,13 @@ CREATE TABLE request (
 CREATE INDEX request_ts ON request(ts);
 CREATE INDEX request_session ON request(session_id, ts);
 CREATE INDEX request_file ON request(source_file);
+
+-- One row per prompt counted in session.user_turns, so a replayed one counts once.
+CREATE TABLE turn (
+  session_id TEXT NOT NULL,
+  uuid       TEXT NOT NULL,
+  PRIMARY KEY (session_id, uuid)
+) WITHOUT ROWID;
 
 -- Errors Claude Code showed in place of a response (session limit, expired auth, 529…).
 -- Not requests: they have no usage and must not count as calls.
@@ -152,7 +159,7 @@ export function openDb(path: string): DB {
   const version = (db.pragma("user_version", { simple: true }) as number) ?? 0;
   if (version !== SCHEMA_VERSION) {
     carryTitles(db);
-    for (const t of ["file", "request", "api_error", "session", "agent", "meta", "boilerplate"]) {
+    for (const t of ["file", "request", "turn", "api_error", "session", "agent", "meta", "boilerplate"]) {
       db.exec(`DROP TABLE IF EXISTS ${t}`);
     }
     db.exec(SCHEMA);
@@ -295,6 +302,7 @@ export function forgetFile(db: DB, path: string): void {
 /** Remove a session and everything derived from it, including its subagents. */
 export function deleteSession(db: DB, sessionId: string): void {
   db.prepare("DELETE FROM request WHERE session_id = ?").run(sessionId);
+  db.prepare("DELETE FROM turn WHERE session_id = ?").run(sessionId);
   db.prepare("DELETE FROM api_error WHERE session_id = ?").run(sessionId);
   db.prepare("DELETE FROM file WHERE session_id = ?").run(sessionId);
   db.prepare("DELETE FROM agent WHERE session_id = ?").run(sessionId);
@@ -313,6 +321,7 @@ export function deleteAgent(db: DB, agentId: string): void {
  * to stale totals: a 2-turn session rewritten to 1 turn would report 3.
  */
 export function resetAccumulators(db: DB, sessionId: string): void {
+  db.prepare("DELETE FROM turn WHERE session_id = ?").run(sessionId);
   db.prepare(
     "UPDATE session SET user_turns = 0, active_seconds = 0, started_at = NULL, last_activity_at = NULL WHERE session_id = ?",
   ).run(sessionId);
