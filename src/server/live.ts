@@ -51,6 +51,15 @@ function processStartTimes(): Map<number, string> {
   return map;
 }
 
+/**
+ * Whether a recorded start time is the process's. `ps` prints local time; Claude Code has
+ * recorded both local time and UTC, neither with a zone, so either reading counts.
+ */
+export function sameStart(recorded: string, actual: string): boolean {
+  const at = Date.parse(actual);
+  return recorded === actual || at === Date.parse(recorded) || at === Date.parse(`${recorded} UTC`);
+}
+
 function alive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -86,7 +95,7 @@ export function readLiveSessions(): Map<string, LiveSession> {
     if (!alive(rec.pid)) continue;
     if (rec.procStart && starts.size > 0) {
       const actual = starts.get(rec.pid);
-      if (actual && actual !== rec.procStart.trim()) continue; // PID was recycled
+      if (actual && !sameStart(rec.procStart.trim(), actual)) continue; // PID was recycled
     }
     result.set(rec.sessionId, {
       sessionId: rec.sessionId,
