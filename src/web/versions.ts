@@ -1,4 +1,4 @@
-import { DEFAULTS, parseUrl, toUrl } from "./address.js";
+import { DEFAULTS, parseUrl, toUrl } from "./url.js";
 
 const query = (params: Record<string, string>): string => {
   const p = new URLSearchParams(Object.entries(params).filter(([, v]) => v));

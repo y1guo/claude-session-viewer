@@ -127,7 +127,9 @@ export interface Lane {
   /** What it was doing at its last recorded moment. */
   doing: { kind: "tool" | "say"; name: string; label: string } | null;
 }
-export interface LanesResponse { from: number; to: number; lanes: Lane[] }
+/** The context that fills a drawing of normal height, and what says so. A larger one gets a taller row. */
+export interface Scale { full: number; from: "compactions" | "setting" | "largest" }
+export interface LanesResponse { from: number; to: number; scale: Scale; lanes: Lane[] }
 
 export interface SpendSession { sessionId: string; cost: CauseSplit }
 export interface SpendRebuild { sessionId: string; agentId: string | null; seq: number; ts: number; cause: RebuildCause; gap: number; tokens: number; cost: number }
@@ -176,7 +178,7 @@ export interface DeepStatus {
 }
 
 /** By session: [exact context, tool results' part, the conversation's part] */
-export type ShapesResponse = Record<string, [context: number, results: number, own: number][]>;
+export interface ShapesResponse { scale: Scale; shapes: Record<string, [context: number, results: number, own: number][]> }
 
 /** What the list says about a session, apart from what the first index knows. Agents are included, except in `compactions`. */
 export interface SessionMetrics {
@@ -185,7 +187,7 @@ export interface SessionMetrics {
   /** Tokens sent, and how many of them came from the cache. */
   sent: number;
   read: number;
-  /** Tokens sent again because the cache had lost them, and their price. */
+  /** Tokens sent again because the cache had lost them, and their price: null if costs are off or a price is unknown. */
   again: number;
   lost: number | null;
 }

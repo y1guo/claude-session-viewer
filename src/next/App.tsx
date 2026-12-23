@@ -1,6 +1,7 @@
 import { Component, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { DeepStatus } from "../shared/deep.js";
 import type { SessionsResponse, UiConfig } from "../shared/types.js";
+import { Choice } from "./Choice.js";
 import { get, REFRESH_EVERY, useRefresh } from "../web/api.js";
 import { classicUrl } from "../web/versions.js";
 import { AppContext, useAnswer, type Source } from "./data.js";
@@ -212,12 +213,10 @@ function RefreshControl({ refresh }: { refresh: ReturnType<typeof useRefresh> })
         <svg viewBox="0 0 18 18" aria-hidden="true" key={refresh.tick} className={refresh.tick ? "turn" : ""}><path d="M14.500 9a5.500 5.500 0 1 1-1.700-4M14.500 2.500v3.200h-3.200" /></svg>
         Refresh
       </button>
-      <label className="every">
-        <span className="vh">Refresh by itself</span>
-        <select value={refresh.every} onChange={(e) => refresh.setEvery(Number(e.target.value))}>
-          {REFRESH_EVERY.map((s) => <option key={s} value={s}>{s ? `Every ${s} s` : "By hand"}</option>)}
-        </select>
-      </label>
+      <div className="every">
+        {/* By hand comes last: this near the bottom, a list has more room above. */}
+        <Choice small label="Refresh by itself" value={String(refresh.every)} onChange={(s) => refresh.setEvery(Number(s))} options={[...REFRESH_EVERY].reverse().map((s) => ({ value: String(s), name: s ? `Every ${s} s` : "By hand" }))} />
+      </div>
       <small role="status">{say}</small>
     </div>
   );

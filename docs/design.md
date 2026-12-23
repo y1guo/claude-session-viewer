@@ -1156,8 +1156,16 @@ part of it; rebuilding and its part of the cost; compactions of the session itse
 peak context; and active time (§5) with the time from first to last activity. On 465 sessions
 (2026-12-23) two obvious candidates said almost nothing about the 18 with over 100 calls. The
 peak context of 16 of them lay in one of two narrow bands, 207k to 219k or 265k to 268k, where
-auto-compaction stops it, and their cache hit rate was 91 to 97%, also for the one that lost the
+auto-compaction stops it, and their cache hit rate was 90 to 97%, also for the one that lost the
 most to rebuilding. Average context is no better: it was about 205k in most of the largest.
+
+Their drawings share one height scale. A row of normal height is full at the largest of the last
+50 automatic compactions that lies within 5% of the median of the latest nine, so a changed limit
+moves the scale after five compactions, and an odd one never does. What counts is the context of
+the call before the compaction. Measured, that is about 33k below `autoCompactWindow` in
+`~/.claude/settings.json`: 217k at 250k, 267k at 300k. The setting, less 33k, is used only with
+fewer than three compactions, and without it the largest context of all. A session that went more
+than 1% past the scale gets a taller row at the same scale, with a dashed line at normal height.
 
 What a tool result cost to carry is its tokens at the cache-read price of every later call,
 up to the next compaction or the end of the range that is shown.

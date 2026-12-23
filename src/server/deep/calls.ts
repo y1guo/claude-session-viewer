@@ -13,7 +13,10 @@ export interface CallDbRow {
   speed: string | null; geo: string | null; web: number; sizes: string; cause: RebuildCause | null; gap: number; say: string | null;
 }
 
-export const contextOf = (c: CallDbRow): number => c.input + c.read + c.w5 + c.w1h;
+/** What a call sent and what it cost, without the long columns. */
+export type CallUse = Pick<CallDbRow, "file_id" | "seq" | "message_id" | "model" | "input" | "read" | "w5" | "w1h" | "output" | "speed" | "geo" | "web" | "cause">;
+
+export const contextOf = (c: CallUse): number => c.input + c.read + c.w5 + c.w1h;
 export const addSplit = (a: CauseSplit, b: CauseSplit): void => {
   for (let i = 0; i < 4; i++) a[i]! += b[i]!;
 };
@@ -35,7 +38,7 @@ export const redoOf = (c: { cause: RebuildCause | null; input: number; read: num
   c.cause && c.cause !== "compact" ? Math.min(Math.max(0, before - c.read), c.input + c.w5 + c.w1h) : 0;
 
 /** What one call's price went to. The four amounts add up to `costOf` (design §5). */
-export function splitCost(c: CallDbRow, redo: number, cfg: Config): CauseSplit | null {
+export function splitCost(c: CallUse, redo: number, cfg: Config): CauseSplit | null {
   const p = costPartsOf(
     { model: c.model, inputTokens: c.input, cacheCreation5m: c.w5, cacheCreation1h: c.w1h, cacheRead: c.read, outputTokens: c.output, speed: c.speed, inferenceGeo: c.geo, webSearchRequests: c.web },
     cfg,

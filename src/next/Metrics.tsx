@@ -29,16 +29,16 @@ const COST: Column = {
     title: `At API list prices${s.rollup.agentCount ? `. ${plural(s.rollup.agentCount, "agent")} cost ${usd(byAgents(s))} of it` : ""}`,
   }),
 };
-const REBUILT: Column = {
+const rebuilt = (showCost: boolean): Column => ({
   key: "rebuilt", name: "Rebuilding",
-  value: (_, m) => m?.lost ?? m?.again ?? 0,
+  value: (_, m) => (showCost ? m?.lost : m?.again) ?? 0,
   cell: (s, m) => {
     if (!m) return { main: "", small: "" };
     const title = `${exact(m.again)} tokens sent again because the cache had lost them. ${part(m.read, m.sent)} of all tokens came from the cache`;
     if (!m.again) return { main: "None", small: "", title };
     return m.lost === null ? { main: tokens(m.again), small: "sent again", title } : { main: usd(m.lost), small: s.rollup.costUsd ? `${part(m.lost, s.rollup.costUsd)} of cost` : "", title };
   },
-};
+});
 /** Stands in for rebuilding, which is an interpretation. */
 const CACHED: Column = {
   key: "rebuilt", name: "From cache",
@@ -63,11 +63,12 @@ const ACTIVE: Column = {
     return { main: duration(s.activeSeconds), small: whole >= 60 ? `of ${long(whole)}` : "", title: "Time with something going on, of the time from the first message to the last" };
   },
 };
+/** As short as the active time above it. */
 const long = (seconds: number): string => (seconds < 100 * 3600 ? duration(seconds) : `${Math.round(seconds / 86_400)} days`);
 
 export function useColumns(): Column[] {
   const { plain, showCost } = useApp();
-  return [...(showCost ? [COST] : []), plain ? CACHED : REBUILT, COMPACTED, ACTIVE];
+  return [...(showCost ? [COST] : []), plain ? CACHED : rebuilt(showCost), COMPACTED, ACTIVE];
 }
 
 /** The names of the columns, which also sort the list where it can be sorted. */
@@ -100,9 +101,10 @@ export function Metrics({ of: s, more }: { of: SessionRow; more: SessionMetrics 
   );
 }
 
-export const metricFigures = (showCost: boolean): Figure[] => [
+export const metricFigures = (showCost: boolean, plain: boolean): Figure[] => [
   ...(showCost ? [{ tag: "Calculated" as const, name: "Cost", how: "Every token at the API list price, agents included, and the part of it that the agents cost. A subscription is not billed this way." }] : []),
-  { tag: "Interpretation", name: "Rebuilding", how: "What was paid again for text that the cache had held and lost, mostly because a session went on after a pause. Agents are included. With interpretations off, the column shows how much of everything sent came from the cache." },
+  plain ? { tag: "Calculated", name: "From cache", how: "The tokens read from the cache, of all tokens sent, agents included." }
+    : { tag: "Interpretation", name: "Rebuilding", how: "What was paid again for text that the cache had held and lost, mostly because a session went on after a pause. Agents are included." },
   { tag: "Recorded", name: "Compactions", how: "How many times a summary replaced the conversation because the context was full, or on request. Each one is paid for: the summary is written, and what was lost is often read again. Below it is the largest context of any call. Auto-compaction keeps that near one limit in long sessions, so one far above the others went without it. Agents are not included in either." },
   { tag: "Calculated", name: "Active time", how: "The gaps between messages, leaving out every gap longer than the configured limit, which is five minutes unless you changed it. Below it is the time from the first message to the last, pauses included." },
 ];

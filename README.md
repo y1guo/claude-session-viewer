@@ -19,7 +19,8 @@ reads the bytes appended since the last pass, so refreshes are milliseconds. No 
 file is needed — project groups and session titles are derived from the transcripts
 and, if it is installed, the Claude desktop app.
 
-For development, `npm run dev` runs the API and a Vite dev server with hot reload.
+For development, `npm run dev` runs the API and a Vite dev server with hot reload. There, the two versions run on ports of their own, 7789 and 7790, and the
+switch between them only works in the built app.
 
 ## Run it always (macOS LaunchAgent)
 
@@ -115,8 +116,9 @@ The same server also serves a new interface at `http://127.0.0.1:7788/next`. The
 stay where they are, and **Classic / New** at the top left switches between the two.
 
 - **Now**: what is running, what waits for you, and what closed in the last hours.
-- **Sessions**: every session drawn as the shape of its context over time, with its cost, what
-  was paid again for a lost cache, its compactions and its active time.
+- **Sessions**: every session drawn as the shape of its context over time, all on one scale: a
+  full row is where your sessions are usually compacted, and one that went further is taller. Next
+  to it, its cost, what was paid again for a lost cache, its compactions and its active time.
 - **Replay** (open a session): move through its calls and see what Claude was sent in each
   one, split into Claude Code's instructions, tool definitions, rules, your messages,
   Claude's own output and tool results. Press any part to open the record it came from.

@@ -13,6 +13,7 @@ import { contextOf, copies, divide, localDay, redoOf, splitCost, sum, type CallD
 import type { Deep } from "./client.js";
 import { metricsOf } from "./metrics.js";
 import { nextList, oneLine, partsOf } from "./parser.js";
+import { scaleOf } from "./scale.js";
 import { setupOf } from "./setup.js";
 import { spendOf } from "./spend.js";
 import type { DeepDb } from "./store.js";
@@ -259,9 +260,9 @@ export function createDeepRoutes(index: DB, deep: Deep): Hono {
       const file = filesOf(db, id).find((f) => f.agent_id === null);
       if (!file) continue;
       const calls = db.prepare("SELECT * FROM call WHERE file_id = ? AND ts >= ? ORDER BY seq").all(file.id, from) as CallDbRow[];
-      // More points than a lane has pixels add weight, not detail.
+      // More points than a lane has pixels add weight, not detail. Both sides of a compaction stay.
       const step = Math.max(1, Math.floor(calls.length / 240));
-      const points = calls.filter((r, i) => i % step === 0 || i === calls.length - 1 || r.cause).map((r): Lane["points"][number] => {
+      const points = calls.filter((r, i) => i % step === 0 || i === calls.length - 1 || r.cause || calls[i + 1]!.cause).map((r): Lane["points"][number] => {
         const l = divide(contextOf(r), JSON.parse(r.sizes) as number[]);
         return [r.ts, contextOf(r), l[5]!, l[4]! + l[3]!];
       });
@@ -273,7 +274,7 @@ export function createDeepRoutes(index: DB, deep: Deep): Hono {
           : lastSay ? { kind: "say", name: "", label: lastSay.say } : null;
       lanes.push({ sessionId: id, points, doing });
     }
-    return c.json({ from, to, lanes } satisfies LanesResponse);
+    return c.json({ from, to, scale: scaleOf(db), lanes } satisfies LanesResponse);
   });
 
   /** Every session's context from first call to last, in few enough points to draw in a list row. */
@@ -286,7 +287,7 @@ export function createDeepRoutes(index: DB, deep: Deep): Hono {
       if (list) list.push(r);
       else bySession.set(r.id, [r]);
     }
-    const out: ShapesResponse = {};
+    const out: ShapesResponse["shapes"] = {};
     for (const [id, calls] of bySession) {
       const n = Math.min(SHAPE_POINTS, calls.length);
       out[id] = Array.from({ length: n }, (_, i) => {
@@ -298,7 +299,7 @@ export function createDeepRoutes(index: DB, deep: Deep): Hono {
         return [top.context, l[5]!, l[4]! + l[3]!];
       });
     }
-    return c.json(out);
+    return c.json({ scale: scaleOf(db), shapes: out } satisfies ShapesResponse);
   });
 
   /** How much was going on in each quarter of an hour of the last days, in local time. */

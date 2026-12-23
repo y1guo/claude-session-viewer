@@ -11,7 +11,7 @@ import { scanFile } from "../src/server/deep/search.js";
 import { redoOf } from "../src/server/deep/calls.js";
 import { DeepIndexer, lineFinder, openDeepDb, type DeepDb } from "../src/server/deep/store.js";
 import { costOf } from "../src/server/pricing.js";
-import type { ContextResponse, DaysResponse, LinesResponse, MetricsResponse, ReplayResponse, SetupResponse, SpendResponse } from "../src/shared/deep.js";
+import type { ContextResponse, DaysResponse, LinesResponse, MetricsResponse, ReplayResponse, SetupResponse, ShapesResponse, SpendResponse } from "../src/shared/deep.js";
 import { Transcript } from "./transcript.js";
 
 const T0 = Date.UTC(2026, 0, 5, 9);
@@ -282,6 +282,38 @@ describe("the API", () => {
     expect((await get<ReplayResponse>("/api/next/replay/s1")).calls.every((c) => c.cost === null)).toBe(true);
     expect((await get<SetupResponse>("/api/next/setup?from=1")).items.every((i) => i.cost === 0)).toBe(true);
     expect((await get<MetricsResponse>("/api/next/metrics"))["s1"]).toMatchObject({ again: 32_000, lost: null });
+  });
+
+  it("fills a normal row where sessions are usually compacted", async () => {
+    const scale = async (): Promise<ShapesResponse["scale"]> => (await get<ShapesResponse>("/api/next/shapes")).scale;
+    sync(shop().path, "s1");
+    expect(await scale()).toEqual({ full: 33_000, from: "largest" });
+    writeFileSync(join(root, "claude", "settings.json"), JSON.stringify({ autoCompactWindow: 300_000 }));
+    expect(await scale()).toEqual({ full: 267_000, from: "setting" });
+
+    const t = new Transcript(path("long"), "long");
+    let n = 0;
+    const fill = (context: number, trigger = "auto"): void => {
+      t.reply({ id: `l${n}`, at: T0 + ++n * MIN, write: context, blocks: [{ type: "text", text: "On it." }] });
+      t.row({ type: "system", subtype: "compact_boundary", sessionId: "long", uuid: `b${n}`, timestamp: new Date(T0 + n * MIN + 1_000).toISOString(), compactMetadata: { trigger } });
+    };
+    const compact = async (...at: number[]): Promise<ShapesResponse["scale"]> => {
+      at.forEach((c) => fill(c));
+      t.reply({ id: `l${n}`, at: T0 + ++n * MIN, write: 20_000, blocks: [{ type: "text", text: "On it." }] });
+      sync(t.path, "long");
+      return scale();
+    };
+    fill(230_000, "manual");
+    expect(await compact(650_000, 216_000, 218_000, 215_000, 217_000, 216_000)).toEqual({ full: 218_000, from: "compactions" });
+    expect(await compact(266_000, 267_000, 265_000)).toEqual({ full: 218_000, from: "compactions" });
+    expect(await compact(264_000, 266_500)).toEqual({ full: 267_000, from: "compactions" });
+  });
+
+  it("does not price rebuilding when a price is unknown", async () => {
+    const t = new Transcript(path("odd"), "odd");
+    for (const n of [1, 2]) t.reply({ id: `o${n}`, at: T0 + n * 120 * MIN, model: "some-model", write: 40_000, blocks: [{ type: "text", text: "On it." }] });
+    sync(t.path, "odd");
+    expect((await get<MetricsResponse>("/api/next/metrics"))["odd"]).toMatchObject({ again: 40_000, lost: null });
   });
 
   it("says which tools were loaded and never used", async () => {

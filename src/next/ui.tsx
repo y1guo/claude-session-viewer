@@ -1,9 +1,9 @@
 import { useMemo, type CSSProperties, type MouseEvent, type ReactNode } from "react";
-import type { CauseSplit, Lane, LayerKey } from "../shared/deep.js";
+import type { CauseSplit, Lane, LayerKey, Scale } from "../shared/deep.js";
 import { CAUSES } from "../shared/deep.js";
 import type { SessionRow } from "../shared/types.js";
-import { prefetch, useApp, type Source } from "./data.js";
-import { CAUSE, plainSplit, sum, usd } from "./format.js";
+import { prefetch, useApp, type Figure, type Source } from "./data.js";
+import { CAUSE, plainSplit, sum, tokens, usd } from "./format.js";
 import { go, sessionUrl } from "./route.js";
 
 export const paint = (key: LayerKey): string => `var(--${key})`;
@@ -114,6 +114,15 @@ export function sessionLink(id: string, params: Parameters<typeof sessionUrl>[1]
 }
 export const replayPath = (id: string, agent: string | null): string => `next/replay/${id}${agent ? `?agent=${encodeURIComponent(agent)}` : ""}`;
 
+/** How much taller than normal a drawing is. Ordinary sessions all come out at 1. */
+export const tallness = (peak: number, full: number): number => (peak > full * 1.01 ? peak / full : 1);
+/** For the "Source" panels of the pages that draw sessions in rows. */
+export const HEIGHTS: Figure = {
+  tag: "Recorded", name: "Heights",
+  how: "The tokens sent in each call, all on one scale. A row of normal height is full where your sessions are usually compacted, taken from the latest automatic compactions; with fewer than three of them, from the auto-compact window in Claude’s settings; without that, from the largest context there is. A session that went further gets a taller row, with a dashed line at the normal height.",
+};
+export const scaleText = ({ full, from }: Scale): string => (from === "largest" ? `the largest context, ${tokens(full)} tokens` : `${tokens(full)} tokens, where sessions are ${from === "setting" ? "set to be" : "usually"} compacted`);
+
 const W = 600;
 const H = 46;
 type Point = readonly [x0: number, x1: number, context: number, results: number, own: number];
@@ -123,27 +132,29 @@ const BANDS = [
   { fill: "var(--res)", top: (p: Point) => p[2] },
 ];
 /** Three bands drawn from the back: everything, then without results, then setup alone. */
-function Bands({ points, max }: { points: Point[]; max: number }): JSX.Element {
+function Bands({ points, full, tall }: { points: Point[]; full: number; tall: number }): JSX.Element {
+  const max = full * tall;
   const paths = useMemo(() => BANDS.map((b) => points.map((p) => `M${p[0].toFixed(1)} ${H}V${(H - (Math.max(0, b.top(p)) / max) * H).toFixed(1)}H${p[1].toFixed(1)}V${H}z`).join("")).reverse(), [points, max]);
   return (
-    <svg className="shape" data-morph="land" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+    <svg className="shape" data-morph="land" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true" style={{ "--tall": tall } as CSSProperties}>
       <path className="ground" d={`M0 ${H}H${W}`} />
       {paths.map((d, i) => <path key={i} d={d} fill={BANDS[2 - i]!.fill} />)}
+      {tall > 1 && <path className="normal" d={`M0 ${H - H / tall}H${W}`} />}
     </svg>
   );
 }
 
 /** A session from its first call to its last. */
-export function Shape({ points, max }: { points: [number, number, number][] | undefined; max: number }): JSX.Element {
+export function Shape({ points, full, tall }: { points: [number, number, number][] | undefined; full: number; tall: number }): JSX.Element {
   const drawn = useMemo(() => {
     const step = Math.min(W / Math.max(1, points?.length ?? 1), 24);
     return (points ?? []).map(([c, r, o], i): Point => [i * step, (i + 1) * step + 0.4, c, r, o]);
   }, [points]);
-  return <Bands points={drawn} max={max} />;
+  return <Bands points={drawn} full={full} tall={tall} />;
 }
 
 /** A session on a clock. A gap in the drawing is time without calls. */
-export function LaneShape({ lane, from, to, max }: { lane: Lane; from: number; to: number; max: number }): JSX.Element {
+export function LaneShape({ lane, from, to, full }: { lane: Lane; from: number; to: number; full: number }): JSX.Element {
   const points = useMemo(() => {
     const x = (t: number): number => ((t - from) / (to - from)) * W;
     const holds = 4 * 60_000;
@@ -152,7 +163,7 @@ export function LaneShape({ lane, from, to, max }: { lane: Lane; from: number; t
       return [x(ts), Math.max(x(ts) + 1.6, x(Math.min(next, ts + holds)) + 0.3), c, r, o];
     });
   }, [lane, from, to]);
-  return <Bands points={points} max={max} />;
+  return <Bands points={points} full={full} tall={tallness(Math.max(0, ...points.map((p) => p[2])), full)} />;
 }
 
 const STATE: Record<SessionRow["live"], { name: string; className: string }> = {
