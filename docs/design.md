@@ -1203,4 +1203,5 @@ about 1 s to the end.
   own style inside a page that has another.
 - A scoped rule wins only at equal specificity: to override a base rule, match its selector.
 - `--round` scales the radii and `--aside` is the width of the sidebar.
-- Fonts are those on the computer, then the bundled Geist. Nothing is fetched.
+- Fonts are bundled in `src/next/fonts/` or already on the computer; nothing comes from the
+  internet. Roboto Flex loads only where Material is shown.
