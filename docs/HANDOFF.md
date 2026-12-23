@@ -10,6 +10,9 @@ The indexer, the Sessions, Map, Timeline and Insights views, live polling with S
 optional enricher and the desktop app's titles are running. Of M2, the separate `/live`
 dashboard is open; see `design.md` §8.
 
+`/next` is a second, newer interface on the same server with its own index; see `design.md`
+§13. The current one stays at `/` until Yi decides otherwise.
+
 A six-lane self-check ran against the M1 diff and its findings were applied — including
 three metric bugs that reproduce (accumulators not reset on rewrite, start/last-activity
 derived only from assistant records, and a hardcoded context limit in the table).

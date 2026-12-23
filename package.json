@@ -9,10 +9,11 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "concurrently -k -n server,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
+    "dev": "concurrently -k -n server,web,next -c cyan,magenta,yellow \"npm:dev:server\" \"npm:dev:web\" \"npm:dev:next\"",
     "dev:server": "tsx watch src/server/main.ts",
     "dev:web": "vite",
-    "build": "vite build",
+    "dev:next": "vite -c vite.next.config.ts",
+    "build": "vite build && vite build -c vite.next.config.ts",
     "start": "npm run build && tsx src/server/main.ts",
     "index": "tsx src/server/cli-index.ts",
     "test": "vitest run",

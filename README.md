@@ -109,6 +109,29 @@ new; refresh by hand, or pick every 5s, 15s, 30s or 1m.
   read from Claude Code's own live-session registry and validated against the OS process
   table, so a stale file or a recycled PID never shows a dead session as live.
 
+### The new version, at /next
+
+The same server also serves a new interface at `http://127.0.0.1:7788/next`. The views above
+stay where they are.
+
+- **Now**: what is running, what waits for you, and what closed in the last hours.
+- **Sessions**: every session drawn as the shape of its context over time.
+- **Replay** (open a session): move through its calls and see what Claude was sent in each
+  one, split into Claude Code's instructions, tool definitions, rules, your messages,
+  Claude's own output and tool results. Press any part to open the record it came from.
+- **Records**: every line of the transcript as it was written, by kind, with search.
+- **Map**: which session started which.
+- **Spend**: what the money went to: carrying the conversation, new material, writing, and
+  rebuilding a cache that was lost.
+- **Setup**: which tools, skills and instructions ride along in every call, and which of
+  them were ever used.
+
+`⌘K` searches the full text of all transcripts. Each page has a **Source** that says
+which of its numbers were recorded, calculated or estimated, and **Interpretations** switches off
+everything that is a reading of the data rather than the data. Claude Code records the full
+requests since 2.1.300; for older sessions, the split of the context is an estimate and the
+page says so.
+
 ## How the numbers are defined
 
 These are easy to get subtly wrong, so they are pinned (see `docs/design.md` §5):
@@ -132,8 +155,8 @@ These are easy to get subtly wrong, so they are pinned (see `docs/design.md` §5
   the parent, so both totals are shown and labelled.
 - **Estimated cost** — priced **per request** at that request's model (a session that ran
   Fable, Opus, Sonnet and Haiku is priced as all four), with cache writes at 1.25× input for
-  the 5-minute TTL and 2× for 1-hour, cache reads at 0.1× (0.025× on Fable 5.1), fast-mode
-  rates where the model has them, the 1.1× US-inference premium, and $0.01 per web search.
+  the 5-minute TTL and 2× for 1-hour, cache reads at 0.1× (0.025× on Fable 5.1 and 5.2,
+  0.05× on Opus and Sonnet 5.5 and 5.6), fast-mode and long-prompt rates where the model has them, the 1.1× US-inference premium, and $0.01 per web search.
   Shown per session as the **rollup**: the session plus every subagent it spawned; the
   detail panel breaks it down per agent and per model. A model with no
   known price contributes nothing rather than a guess. **On a subscription this is not your
@@ -150,8 +173,9 @@ in it is optional:
 - `groups` — override the automatic project grouping with regex rules.
 - `titleExtractors` — pull a title out of the first prompt with a regex.
 - `modelPricing` — override the built-in price table: `{ "input": 5, "output": 25 }` in USD
-  per million tokens, plus optional `cacheReadMultiplier` (default 0.1) and
-  `fast: { "input", "output" }` for fast-mode rates. An override merges into the built-in
+  per million tokens, plus optional `cacheReadMultiplier` (default 0.1),
+  `fast: { "input", "output" }` for fast-mode rates and
+  `longPrompt: { "above", "input", "output" }` for prompts longer than `above` tokens. An override merges into the built-in
   entry, so fields you leave out keep their shipped values. An unknown model simply contributes no
   cost rather than being guessed at.
 - `showCost` — set `false` to hide cost estimates entirely.
@@ -213,7 +237,8 @@ cached per id.
 ## Notes
 
 - The index lives in `~/.local/state/claude-session-viewer/index.db`. Deleting it is
-  safe; it rebuilds from the transcripts and the desktop app's titles.
+  safe; it rebuilds from the transcripts and the desktop app's titles. `deep.db` beside it
+  belongs to `/next` and can be deleted just as safely.
 - The index mirrors the filesystem: if you delete a transcript, it leaves the viewer too.
 - It binds `127.0.0.1` only and rejects requests whose `Host` header isn't loopback, so a
   web page can't reach it by DNS rebinding. There is no auth and it serves your own prompt

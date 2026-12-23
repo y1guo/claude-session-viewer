@@ -4,7 +4,7 @@ import type { LineageResponse, SessionDetailResponse, SessionsResponse, Timeline
 
 type Params = Record<string, string | number | null | undefined>;
 
-async function get<T>(path: string, params: Params = {}): Promise<T> {
+export async function get<T>(path: string, params: Params = {}): Promise<T> {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
     if (v !== null && v !== undefined && v !== "") p.set(k, String(v));

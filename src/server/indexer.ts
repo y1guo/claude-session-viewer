@@ -40,7 +40,7 @@ export interface IndexResult {
   ms: number;
 }
 
-interface Target {
+export interface Target {
   path: string;
   size: number;
   mtime: number;
