@@ -56,8 +56,8 @@ describe("an opened list", () => {
   });
 
   it("moves away from an edge that leaves too few rows", () => {
-    expect(place({ top: 840, height: 40 }, 0, 4, 900)).toEqual({ top: 724, height: 168, scroll: 0 });
+    expect(place({ top: 840, height: 40 }, 0, 4, 900)).toEqual({ top: 772, height: 120, scroll: 0 });
     const { top, height, scroll } = place({ top: 20, height: 40 }, 39, 40, 900);
-    expect([top, height, scroll]).toEqual([8, 240, 40 * 40 + 8 - 240]);
+    expect([top, height, scroll]).toEqual([8, 120, 40 * 40 + 8 - 120]);
   });
 });

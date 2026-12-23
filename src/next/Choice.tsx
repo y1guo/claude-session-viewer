@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { place, type Place } from "./place.js";
 
 export interface Option { value: string; name: string; note?: string }
-interface Open extends Place { left: number; width: number; row: number; over: number }
+interface Open extends Place { options: Option[]; left: number; width: number; row: number; over: number }
 
 const CLOSING = 120;
 
@@ -13,7 +13,7 @@ const CLOSING = 120;
  * button and the keys are those of a select: arrows, Home, End, Enter, Space, Escape, and typing
  * the start of a name.
  */
-export function Choice({ label, value, options, onChange, small }: { label: string; value: string; options: Option[]; onChange: (value: string) => void; small?: boolean }): JSX.Element {
+export function Choice({ label, value, options: latest, onChange, small }: { label: string; value: string; options: Option[]; onChange: (value: string) => void; small?: boolean }): JSX.Element {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -21,13 +21,17 @@ export function Choice({ label, value, options, onChange, small }: { label: stri
   const [closing, setClosing] = useState(false);
   const [active, setActive] = useState(0);
   const typed = useRef({ text: "", at: 0 });
+  // An open list stays as it was opened, also when a refresh brings other options.
+  const options = open?.options ?? latest;
   const chosen = Math.max(0, options.findIndex((o) => o.value === value));
   const shown = open !== null && !closing;
 
   const show = (at = chosen): void => {
     const r = button.current!.getBoundingClientRect();
     const p = place(r, chosen, options.length, window.innerHeight);
-    setOpen({ ...p, left: r.left, width: r.width, row: r.height, over: r.top - p.top });
+    // Safari gives a pressed button no focus, and the keys are read there.
+    button.current!.focus({ preventScroll: true });
+    setOpen({ ...p, options, left: r.left, width: r.width, row: r.height, over: r.top - p.top });
     setClosing(false);
     setActive(at);
   };
@@ -99,7 +103,7 @@ export function Choice({ label, value, options, onChange, small }: { label: stri
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 6.2 8 3.2l3 3M5 9.8l3 3 3-3" /></svg>
       </button>
       {open && createPortal(
-        <div className={`choosing ${closing ? "closing" : ""}`} onPointerDown={(e) => { e.preventDefault(); if (e.target === e.currentTarget) close(); }}>
+        <div className={`choosing ${closing ? "closing" : ""}`} onMouseDown={(e) => e.preventDefault()} onClick={(e) => e.target === e.currentTarget && close()}>
           <div
             ref={list} id={id} role="listbox" aria-label={label} className={`options ${small ? "small" : ""}`}
             style={{ top: open.top, height: open.height, left: open.left - 4, minWidth: open.width + 8, maxWidth: `min(440px, calc(100vw - ${open.left + 4}px))`, "--row": `${open.row}px`, "--above": `${open.over}px`, "--below": `${open.height - open.over - open.row}px` } as CSSProperties}

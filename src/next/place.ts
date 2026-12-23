@@ -11,7 +11,7 @@ export function place(button: { top: number; height: number }, chosen: number, c
   const top = button.top - pad - chosen * row;
   const from = Math.max(top, edge);
   const to = Math.min(top + whole, screen - edge);
-  const least = Math.min(whole, 6 * row, screen - 2 * edge);
+  const least = Math.min(whole, 3 * row, screen - 2 * edge);
   if (to - from >= least) return { top: from, height: to - from, scroll: from - top };
   const at = Math.max(edge, Math.min(from, screen - edge - least));
   return { top: at, height: least, scroll: Math.max(0, Math.min(whole - least, chosen * row + pad - (least - row) / 2)) };
