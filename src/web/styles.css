@@ -70,6 +70,11 @@ main { flex: 1; min-width: 0; overflow: auto; background: var(--surface); border
 
 .sidebar { width: 232px; flex: none; display: flex; flex-direction: column; gap: 18px; padding: 20px 12px 14px; overflow-y: auto; }
 .brand { padding: 0 10px; font-size: 14px; font-weight: 650; letter-spacing: -0.012em; }
+/* In the same place, and of the same size, as in the new version: the pointer can stay. */
+.versions { display: grid; grid-template-columns: 1fr 1fr; flex: none; padding: 3px; border-radius: 10px; background: light-dark(#e6e8eb, #1a1d20); }
+.versions a { display: grid; place-items: center; height: 28px; padding: 0 12px; border-radius: 7px; font-size: 13px; color: var(--ink-2); }
+.versions a:hover { color: var(--ink); }
+.versions a[aria-current] { background: var(--surface); color: var(--ink); font-weight: 550; box-shadow: 0 1px 2px #0000001f; }
 .jump { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); }
 .jump:hover { box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); }
 .jump span { flex: 1; }

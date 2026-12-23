@@ -1,8 +1,9 @@
 import { useMemo } from "react";
-import type { Lane, LanesResponse } from "../../shared/deep.js";
+import type { Lane, LanesResponse, MetricsResponse } from "../../shared/deep.js";
 import type { SessionRow } from "../../shared/types.js";
 import { useApi, useApp, type Source } from "../data.js";
-import { clock, relative, span, tokens, toolName, usd } from "../format.js";
+import { clock, relative, toolName, usd } from "../format.js";
+import { metricFigures, MetricHeads, Metrics } from "../Metrics.js";
 import { setParams, useRoute } from "../route.js";
 import { Empty, Fact, Head, LaneShape, Loading, Problem, Say, Segments, sessionLink, SourceButton, State } from "../ui.js";
 
@@ -22,10 +23,10 @@ const source = (showCost: boolean): Source => ({
   title: "What is open, and what it is doing",
   figures: [
     { tag: "Recorded", name: "Working, or your turn", how: "Claude Code writes a small file for each session that is open, with its state. A session waiting for a permission counts as working: Claude Code does not record the question." },
-    { tag: "Recorded", name: "Context", how: "The tokens sent in each call, from the usage the API returned." },
+    { tag: "Recorded", name: "Heights", how: "The tokens sent in each call, from the usage the API returned." },
     { tag: "Estimated", name: "Colors", how: "Each total divided between tool results, the conversation, and the setup, by length." },
     { tag: "Recorded", name: "What it is doing", how: "The last tool call or the last words in the transcript." },
-    ...(showCost ? [{ tag: "Calculated" as const, name: "Cost", how: "Every token at the API list price, agents included. A subscription is not billed this way." }] : []),
+    ...metricFigures(showCost),
   ],
 });
 
@@ -35,6 +36,7 @@ export function Now(): JSX.Element {
   const hours = HOURS.find((h) => h === asked) ?? "6";
   const lanes = useApi<LanesResponse>(`lanes/${hours}`, true, () => `next/lanes?from=${Date.now() - Number(hours) * 3_600_000}`);
   const d = lanes.data;
+  const metrics = useApi<MetricsResponse>("next/metrics", true).data;
   const midnight = new Date(refresh.at).setHours(0, 0, 0, 0);
 
   const open = sessions.filter((s) => s.live !== "ended" && s.live !== "recent");
@@ -69,12 +71,11 @@ export function Now(): JSX.Element {
           <div className="lanehead">
             <Segments label="Hours to show" value={hours} options={HOURS.map((h) => [h, `${h} hours`])} onChange={(h) => setParams({ hours: h === "6" ? null : h })} />
             <Clock from={d.from} to={d.to} />
-            <span className="r">Context</span>
-            {showCost && <span className="r w">Cost</span>}
+            <MetricHeads />
           </div>
-          <Lanes rows={live} from={d.from} to={d.to} max={max} />
+          <Lanes rows={live} from={d.from} to={d.to} max={max} metrics={metrics} />
           {!live.length && <Empty>No session is open. The ones below ran in the last {hours} hours.</Empty>}
-          {closed.length > 0 && <section className="sec"><h2>Closed since {clock(d.from)}</h2><Lanes rows={closed} from={d.from} to={d.to} max={max} /></section>}
+          {closed.length > 0 && <section className="sec"><h2>Closed since {clock(d.from)}</h2><Lanes rows={closed} from={d.from} to={d.to} max={max} metrics={metrics} /></section>}
         </>
       )}
     </>
@@ -92,8 +93,7 @@ function doing(lane: Lane): string {
   return `. ${d.kind === "tool" ? d.label || toolName(d.name) : d.label}`;
 }
 
-function Lanes({ rows, from, to, max }: { rows: { lane: Lane; s: SessionRow }[]; from: number; to: number; max: number }): JSX.Element {
-  const { showCost } = useApp();
+function Lanes({ rows, from, to, max, metrics }: { metrics: MetricsResponse | null; rows: { lane: Lane; s: SessionRow }[]; from: number; to: number; max: number }): JSX.Element {
   return (
     <ul className="lanes">
       {rows.map(({ lane, s }) => (
@@ -101,11 +101,10 @@ function Lanes({ rows, from, to, max }: { rows: { lane: Lane; s: SessionRow }[];
           <a className="lane" {...sessionLink(s.sessionId)}>
             <span>
               <b data-morph="title">{s.title}</b>
-              <State of={s}>{doing(lane)}</State>
+              <State of={s}>{`, ${relative(s.lastActivityAt)}${doing(lane)}`}</State>
             </span>
             <LaneShape lane={lane} from={from} to={to} max={max} />
-            <span className="r num">{tokens(s.finalContext)}<small>{relative(s.lastActivityAt)}</small></span>
-            {showCost && <span className="r w num">{usd(s.rollup.costUsd)}<small>{s.startedAt && s.lastActivityAt ? span(s.lastActivityAt - s.startedAt) : ""}</small></span>}
+            <Metrics of={s} more={metrics?.[s.sessionId]} />
           </a>
         </li>
       ))}

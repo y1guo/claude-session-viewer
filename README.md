@@ -112,10 +112,11 @@ new; refresh by hand, or pick every 5s, 15s, 30s or 1m.
 ### The new version, at /next
 
 The same server also serves a new interface at `http://127.0.0.1:7788/next`. The views above
-stay where they are.
+stay where they are, and **Classic / New** at the top left switches between the two.
 
 - **Now**: what is running, what waits for you, and what closed in the last hours.
-- **Sessions**: every session drawn as the shape of its context over time.
+- **Sessions**: every session drawn as the shape of its context over time, with its cost, what
+  was paid again for a lost cache, its compactions and its active time.
 - **Replay** (open a session): move through its calls and see what Claude was sent in each
   one, split into Claude Code's instructions, tool definitions, rules, your messages,
   Claude's own output and tool results. Press any part to open the record it came from.

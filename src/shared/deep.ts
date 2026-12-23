@@ -178,5 +178,18 @@ export interface DeepStatus {
 /** By session: [exact context, tool results' part, the conversation's part] */
 export type ShapesResponse = Record<string, [context: number, results: number, own: number][]>;
 
+/** What the list says about a session, apart from what the first index knows. Agents are included, except in `compactions`. */
+export interface SessionMetrics {
+  /** Calls of the session itself that came right after a compaction. */
+  compactions: number;
+  /** Tokens sent, and how many of them came from the cache. */
+  sent: number;
+  read: number;
+  /** Tokens sent again because the cache had lost them, and their price. */
+  again: number;
+  lost: number | null;
+}
+export type MetricsResponse = Record<string, SessionMetrics>;
+
 /** Calls, and their price, per quarter of an hour of each local day. */
 export interface DaysResponse { days: { day: number; calls: number[]; cost: number[] }[] }

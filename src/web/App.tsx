@@ -10,6 +10,7 @@ import Sessions from "./views/Sessions.js";
 import Timeline from "./views/Timeline.js";
 import { isOpen } from "./tree.js";
 import { Icon, isTyping } from "./ui.js";
+import { newUrl } from "./versions.js";
 import { follow, toUrl, useUrl, VIEW_LABEL, VIEWS, type UrlState } from "./url.js";
 
 /** Costs stay out until the setting is known, for those who turned them off. */
@@ -42,6 +43,10 @@ function Sidebar({ url, config, configError, openCount, refresh, onJump }: { url
   return (
     <nav className="sidebar" aria-label="Main">
       <div className="brand">Session Viewer</div>
+      <div className="versions" role="group" aria-label="Version">
+        <a href={toUrl(url)} aria-current="true" onClick={(e) => follow(e, {})}>Classic</a>
+        <a href={newUrl(toUrl(url))}>New</a>
+      </div>
       <button className="jump" onClick={onJump}>
         <Icon name="search" size={14} />
         <span>Jump to</span>

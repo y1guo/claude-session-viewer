@@ -7,10 +7,11 @@ import type { Target } from "../indexer.js";
 import { readLiveSessions } from "../live.js";
 import type {
   ContextPart, ContextResponse, DaysResponse, DeepCall, DeepEvent, DeepStatus, DeepTool, FileInfo, Lane, LanesResponse, LinesResponse,
-  ReplayResponse, SetupResponse, ShapesResponse, SpendResponse,
+  MetricsResponse, ReplayResponse, SetupResponse, ShapesResponse, SpendResponse,
 } from "../../shared/deep.js";
 import { contextOf, copies, divide, localDay, redoOf, splitCost, sum, type CallDbRow, type FileRow } from "./calls.js";
 import type { Deep } from "./client.js";
+import { metricsOf } from "./metrics.js";
 import { nextList, oneLine, partsOf } from "./parser.js";
 import { setupOf } from "./setup.js";
 import { spendOf } from "./spend.js";
@@ -325,6 +326,8 @@ export function createDeepRoutes(index: DB, deep: Deep): Hono {
     }
     return c.json({ days: [...days.values()] } satisfies DaysResponse);
   });
+
+  app.get("/api/next/metrics", (c) => c.json(metricsOf(deep.db()!, index, loadConfig()) satisfies MetricsResponse));
 
   app.get("/api/next/spend", (c) => {
     const cfg = loadConfig();

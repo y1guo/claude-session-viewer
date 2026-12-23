@@ -1151,6 +1151,14 @@ material, since the summary is new), another model, another setup, a pause over 
 pause over five minutes, other. A forked transcript repeats its parent's calls; the first
 index decides whose they are, so both versions show the same totals.
 
+The lists of `/next` show, per session, agents included unless noted: cost and the agents'
+part of it; rebuilding and its part of the cost; compactions of the session itself, with its
+peak context; and active time (§5) with the time from first to last activity. On 465 sessions
+(2026-12-23) two obvious candidates said almost nothing about the 18 with over 100 calls. The
+peak context of 16 of them lay in one of two narrow bands, 207k to 219k or 265k to 268k, where
+auto-compaction stops it, and their cache hit rate was 91 to 97%, also for the one that lost the
+most to rebuilding. Average context is no better: it was about 205k in most of the largest.
+
 What a tool result cost to carry is its tokens at the cache-read price of every later call,
 up to the next compaction or the end of the range that is shown.
 

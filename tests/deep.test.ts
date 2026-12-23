@@ -11,7 +11,7 @@ import { scanFile } from "../src/server/deep/search.js";
 import { redoOf } from "../src/server/deep/calls.js";
 import { DeepIndexer, lineFinder, openDeepDb, type DeepDb } from "../src/server/deep/store.js";
 import { costOf } from "../src/server/pricing.js";
-import type { ContextResponse, DaysResponse, LinesResponse, ReplayResponse, SetupResponse, SpendResponse } from "../src/shared/deep.js";
+import type { ContextResponse, DaysResponse, LinesResponse, MetricsResponse, ReplayResponse, SetupResponse, SpendResponse } from "../src/shared/deep.js";
 import { Transcript } from "./transcript.js";
 
 const T0 = Date.UTC(2026, 0, 5, 9);
@@ -224,6 +224,18 @@ describe("the API", () => {
     expect(spend.tools).toMatchObject([{ name: "Read", calls: 1 }]);
   });
 
+  it("sums up each session for the list, in step with the spend page", async () => {
+    copyFileSync(shop().path, path("fork"));
+    sync(path("s1"), "s1");
+    sync(path("fork"), "fork");
+    const spend = await get<SpendResponse>("/api/next/spend?from=1");
+    const metrics = await get<MetricsResponse>("/api/next/metrics");
+    expect(Object.keys(metrics)).toEqual(["s1"]);
+    expect(metrics["s1"]).toMatchObject({ compactions: 1, sent: 104_000, read: 30_000, again: 32_000 });
+    expect(metrics["s1"]!.lost).toBeCloseTo(spend.total[3], 10);
+    expect(spend.total[3]).toBeGreaterThan(0);
+  });
+
   it("gives a copied call to the session that the first index chose", async () => {
     writeFileSync(path("fork"), readFileSync(shop().path, "utf8").replaceAll('"sessionId":"s1"', '"sessionId":"fork"'));
     sync(path("s1"), "s1");
@@ -269,6 +281,7 @@ describe("the API", () => {
     expect((await app.request("/api/next/spend?from=1")).status).toBe(404);
     expect((await get<ReplayResponse>("/api/next/replay/s1")).calls.every((c) => c.cost === null)).toBe(true);
     expect((await get<SetupResponse>("/api/next/setup?from=1")).items.every((i) => i.cost === 0)).toBe(true);
+    expect((await get<MetricsResponse>("/api/next/metrics"))["s1"]).toMatchObject({ again: 32_000, lost: null });
   });
 
   it("says which tools were loaded and never used", async () => {
