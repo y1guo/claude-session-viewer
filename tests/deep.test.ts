@@ -1,7 +1,7 @@
-import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/server/config.js";
 import { openDb, type DB } from "../src/server/db.js";
 import type { Deep } from "../src/server/deep/client.js";
@@ -43,6 +43,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   db.close();
   index.close();
   rmSync(root, { recursive: true, force: true });
@@ -141,6 +142,18 @@ describe("reading a transcript", () => {
     writeFileSync(t.path, twice);
     expect(sync(t.path, "s1")).toBe(true);
     expect(db.prepare("SELECT COUNT(*) FROM req").pluck().get()).toBe(4);
+  });
+
+  it("tries a file again after the disk refused it, though the file did not change", () => {
+    const p = shop().path;
+    chmodSync(p, 0o000);
+    expect(() => sync(p, "s1")).toThrow("EACCES");
+    chmodSync(p, 0o600);
+    // Not at once: with a full disk, every try would read every file for nothing.
+    expect(sync(p, "s1")).toBe(false);
+    vi.setSystemTime(Date.now() + 6 * MIN);
+    expect(sync(p, "s1")).toBe(true);
+    expect(db.prepare("SELECT COUNT(*) FROM call").pluck().get()).toBe(4);
   });
 
   it("starts over when a file was replaced by a longer one", () => {

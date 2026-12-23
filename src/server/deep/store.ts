@@ -87,12 +87,14 @@ interface FileState { id: number; size: number; mtime: number }
 /** How long a transcript's parser stays in memory after its last change. */
 const WARM_MS = 20 * 60_000;
 const WARM_MAX = 64;
+/** How long to wait after the disk or the database failed. Each try can mean reading a whole file. */
+const RETRY_MS = 5 * 60_000;
 
 /** Writes transcripts into the index. One writer owns the database at a time. */
 export class DeepIndexer {
   private warm = new Map<string, { parser: TranscriptParser; size: number; mtime: number }>();
-  /** Files that could not be read, as they were then. They are tried again once they change. */
-  private failed = new Map<string, string>();
+  /** Files that could not be indexed, as they were then. They are tried again once they change, or at `retryAt`. */
+  private failed = new Map<string, { state: string; retryAt: number }>();
   private insert: Record<string, Database.Statement>;
 
   constructor(private db: DeepDb) {
@@ -117,7 +119,8 @@ export class DeepIndexer {
     if (known && known.size === size && known.mtime === mtime) return false;
 
     const state = `${size}:${mtime}`;
-    if (this.failed.get(t.path) === state) return false;
+    const failure = this.failed.get(t.path);
+    if (failure?.state === state && Date.now() < failure.retryAt) return false;
 
     const held = this.warm.get(t.path);
     const grew = Boolean(held && known && held.size === known.size && size >= known.size && held.parser.continues());
@@ -138,8 +141,11 @@ export class DeepIndexer {
     } catch (err) {
       // The parser has moved on but the rows were rolled back, so start over next time.
       this.warm.delete(t.path);
-      // Except for a constraint, a code comes from the disk or the database and says nothing about the file.
-      if (!(err instanceof Error && "code" in err) || String(err.code).startsWith("SQLITE_CONSTRAINT")) this.failed.set(t.path, state);
+      const code = err instanceof Error && "code" in err ? String(err.code) : "";
+      // Busy only means that another service is writing. Other codes, except for a constraint,
+      // come from the disk or the database, which can recover while the file stays the same.
+      const lasting = !code || code.startsWith("SQLITE_CONSTRAINT");
+      if (!code.startsWith("SQLITE_BUSY")) this.failed.set(t.path, { state, retryAt: lasting ? Infinity : Date.now() + RETRY_MS });
       throw err;
     }
     this.failed.delete(t.path);
