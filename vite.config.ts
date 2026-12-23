@@ -8,6 +8,7 @@ export default defineConfig({
   build: { outDir: "../../dist/web", emptyOutDir: true },
   server: {
     port: 7789,
-    proxy: { "/api": "http://127.0.0.1:7788" },
+    // The trailing slash matters: "/api" would also swallow the module /api.ts.
+    proxy: { "/api/": "http://127.0.0.1:7788" },
   },
 });
