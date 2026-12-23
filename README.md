@@ -90,6 +90,9 @@ Four views on the same index:
 Press `⌘K` or `/` to jump to a session or folder. The view, range, folder, filter, sort
 and open session are in the URL, so a link or a reload brings them back.
 
+Every view holds still while you read. A dot on the refresh button says there is something
+new; refresh by hand, or pick every 5s, 15s, 30s or 1m.
+
 ### Sessions
 
 - **List** — grouped by day with open sessions first. Sessions launched by another session

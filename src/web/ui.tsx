@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import type { LiveStatus, SessionRow } from "../shared/types.js";
-import { tokens } from "./format.js";
+import { REFRESH_EVERY, RefreshContext } from "./api.js";
+import { clock, tokens } from "./format.js";
 import { navigate } from "./url.js";
 
 const ICONS = {
@@ -8,6 +9,7 @@ const ICONS = {
   map: "M2.5 5.5h3v3h-3zM10.5 2.5h3v3h-3zM10.5 10.5h3v3h-3zM5.5 7H8M8 4v8M8 4h2.5M8 12h2.5",
   timeline: "M2.5 4h6M5.5 8h8M3.5 12h5",
   insights: "M3.5 13V9M8 13V3M12.5 13V6.5",
+  refresh: "M13 8a5 5 0 1 1-1.5-3.6L13 6M13 2.5V6H9.5",
   search: "M7 11.5a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zM10.5 10.5l3 3",
   chevron: "M6 4l4 4-4 4",
   close: "M4 4l8 8M12 4l-8 8",
@@ -91,6 +93,27 @@ export function RangePicker<T extends string>({ options, value }: { options: rea
   return <Segmented label="Time range" options={options} value={value} onChange={(range) => navigate({ range })} />;
 }
 
+/** Refresh by hand, or pick how often the page does it. The dot says there is something new. */
+function RefreshControl(): JSX.Element | null {
+  const refresh = useContext(RefreshContext);
+  if (!refresh) return null;
+  const { tick, now, at, pending, every, setEvery } = refresh;
+  const news = pending ? "New activity. " : "";
+  return (
+    <div className="refresh">
+      <button onClick={now} aria-label={`${news}Refresh`} title={`${news}Last refreshed at ${clock(at)}`}>
+        <Icon key={tick} name="refresh" size={15} />
+        {pending && <i />}
+      </button>
+      <select aria-label="Auto refresh" title="Auto refresh" value={every} onChange={(e) => setEvery(Number(e.target.value))}>
+        {REFRESH_EVERY.map((s) => (
+          <option key={s} value={s}>{s === 0 ? "Auto off" : s < 60 ? `Every ${s}s` : `Every ${s / 60}m`}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 export function Page({ title, note, tools, children }: { title: string; note?: ReactNode; tools?: ReactNode; children: ReactNode }): JSX.Element {
   return (
     <>
@@ -99,7 +122,10 @@ export function Page({ title, note, tools, children }: { title: string; note?: R
           <h1>{title}</h1>
           <p>{note}</p>
         </div>
-        <div className="tools">{tools}</div>
+        <div className="tools">
+          {tools}
+          <RefreshControl />
+        </div>
       </header>
       {children}
     </>

@@ -460,7 +460,7 @@ Rules the implementation must hold to:
 | `GET /api/stats?from&to&bucket=hour\|day\|week\|month&group&by=model\|group` | bucketed aggregates |
 | `GET /api/lineage?from&group` | *(as built)* sessions joined by a recorded link, plus a count of those without one (§12) |
 | `GET /api/live` | current `sessions/*.json` ∩ live pids |
-| `GET /api/events` (SSE) | *(as built)* named event `reindexed` with `{scope, parsed, ms}`; the client refetches rather than patching rows |
+| `GET /api/events` (SSE) | *(as built)* named event `reindexed` with `{scope, parsed, ms}`; the client marks that there is something new and refetches when the reader refreshes (§6.1) |
 
 All filter state lives in the URL query string so views are linkable and refresh-safe.
 
@@ -568,6 +568,10 @@ Four views on one index, reached from a sidebar that also holds the folder filte
   Sorting by anything but last activity drops the day groups.
 - Selecting a session anywhere opens the same inspector on the right.
 - `⌘K` or `/` jumps to a session, folder or view.
+- **The page holds still by default.** Busy sessions change the index every few seconds, and a
+  list that follows them reorders under the reader. `reindexed` only puts a dot on the refresh
+  button; the reader refreshes, or picks every 5s, 15s, 30s or 1m (kept in the browser).
+  Changing view, range or folder loads everything again.
 - The path, range, folder, filter, sort and open session all live in the URL.
 - Color carries meaning only: open (green), waiting (amber), high context (red), and the
   chart series. Light and dark follow the system unless the sidebar says otherwise.

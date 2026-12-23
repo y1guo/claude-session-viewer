@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import type { UiConfig } from "../shared/types.js";
-import { fetchConfig, fetchSessions, fetchStatus, useIndexTick, useLoad } from "./api.js";
+import { fetchConfig, fetchSessions, RefreshContext, useLoad, useRefresh, type Refresh } from "./api.js";
 import { Detail } from "./Detail.js";
-import { relative } from "./format.js";
+import { clock } from "./format.js";
 import Insights from "./views/Insights.js";
 import MapView from "./views/MapView.js";
 import Palette from "./Palette.js";
@@ -27,10 +27,9 @@ function useTheme(): [Theme, (t: Theme) => void] {
   return [theme, setTheme];
 }
 
-function Sidebar({ url, config, openCount, tick, onJump }: { url: UrlState; config: UiConfig; openCount: number; tick: number; onJump: () => void }): JSX.Element {
+function Sidebar({ url, config, openCount, refresh, onJump }: { url: UrlState; config: UiConfig; openCount: number; refresh: Refresh; onJump: () => void }): JSX.Element {
   const [all, setAll] = useState(false);
   const [theme, setTheme] = useTheme();
-  const status = useLoad("status", fetchStatus, tick);
   const shown = all ? config.groupCounts : config.groupCounts.slice(0, FOLDERS_SHOWN);
   // The folder being filtered on stays visible even when it is far down the list.
   const chosen = config.groupCounts.find((g) => g.group === url.group);
@@ -82,11 +81,7 @@ function Sidebar({ url, config, openCount, tick, onJump }: { url: UrlState; conf
             ))}
           </select>
         </label>
-        {status.error ? (
-          <p className="down">Viewer not responding</p>
-        ) : (
-          status.data && <p title={`${status.data.requests.toLocaleString()} API calls in ${status.data.indexedFiles.toLocaleString()} transcripts`}>Index updated {relative(status.data.lastIndexedAt)}</p>
-        )}
+        {refresh.down || refresh.failed ? <p className="down">{refresh.down ? "Viewer not responding" : "Refresh failed"}</p> : <p>Refreshed at {clock(refresh.at)}</p>}
       </footer>
     </nav>
   );
@@ -94,7 +89,8 @@ function Sidebar({ url, config, openCount, tick, onJump }: { url: UrlState; conf
 
 export default function App(): JSX.Element {
   const url = useUrl();
-  const tick = useIndexTick();
+  const refresh = useRefresh(`${url.view}|${url.range}|${url.group}`);
+  const { tick } = refresh;
   const loadedConfig = useLoad("config", fetchConfig, tick);
   const config = loadedConfig.data ?? NO_CONFIG;
   const live = useLoad("open", () => fetchSessions({ live: 1 }), tick).data;
@@ -119,16 +115,18 @@ export default function App(): JSX.Element {
 
   const props = { url, showCost: config.showCost, tick };
   return (
+    <RefreshContext.Provider value={refresh}>
     <div className="app">
-      <Sidebar url={url} config={config} openCount={open.length} tick={tick} onJump={() => setJumping(true)} />
+      <Sidebar url={url} config={config} openCount={open.length} refresh={refresh} onJump={() => setJumping(true)} />
       <main>
         {url.view === "sessions" && <Sessions {...props} open={open} />}
         {url.view === "map" && <MapView {...props} />}
         {url.view === "timeline" && <Timeline {...props} />}
-        {url.view === "insights" && <Insights url={url} showCost={config.showCost} />}
+        {url.view === "insights" && <Insights {...props} />}
       </main>
       {url.session && <Detail id={url.session} {...props} />}
       {jumping && <Palette config={config} onClose={() => setJumping(false)} />}
     </div>
+    </RefreshContext.Provider>
   );
 }

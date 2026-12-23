@@ -11,12 +11,12 @@ const BUCKETS = ["hour", "day", "week", "month"] as const;
 type Bucket = (typeof BUCKETS)[number];
 const DEFAULT_BUCKET: Record<(typeof RANGES)[number], Bucket> = { "24h": "hour", "7d": "day", "30d": "day", "90d": "week", All: "week" };
 
-export default function Insights({ url, showCost }: { url: UrlState; showCost: boolean }): JSX.Element {
+export default function Insights({ url, showCost, tick }: { url: UrlState; showCost: boolean; tick: number }): JSX.Element {
   const range = pickRange(RANGES, url.range, "7d");
   // Changing the range picks a sensible bucket again; the reader can still override it.
   const [chosen, setChosen] = useState<{ range: string; bucket: Bucket } | null>(null);
   const bucket = chosen?.range === range ? chosen.bucket : DEFAULT_BUCKET[range];
-  const { data, error, stale, retry } = useLoad(`${range}|${bucket}|${url.group}`, () => fetchStats({ from: rangeStart(range), group: url.group, bucket }));
+  const { data, error, stale, retry } = useLoad(`${range}|${bucket}|${url.group}`, () => fetchStats({ from: rangeStart(range), group: url.group, bucket }), tick);
 
   return (
     <Page

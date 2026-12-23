@@ -9,6 +9,7 @@ import { computeStats, type Bucket } from "./stats.js";
 import { titleFor, type TitleContext } from "./title.js";
 import type {
   AgentRow,
+  IndexStatus,
   LineageAgent,
   LineageResponse,
   ModelUsage,
@@ -202,11 +203,12 @@ export function createRoutes(db: DB): Hono {
       .get() as { indexedFiles: number; sessions: number; requests: number };
     const lastIndexedAt = getMeta(db, "lastIndexedAt");
     const lastPassMs = getMeta(db, "lastPassMs");
-    return c.json({
+    const body: IndexStatus = {
       ...counts,
       lastIndexedAt: lastIndexedAt ? Number(lastIndexedAt) : null,
       lastPassMs: lastPassMs ? Number(lastPassMs) : null,
-    });
+    };
+    return c.json(body);
   });
 
   app.get("/api/live", (c) => c.json([...readLiveSessions().values()]));
