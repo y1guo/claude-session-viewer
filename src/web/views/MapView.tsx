@@ -149,10 +149,12 @@ export default function MapView({ url, showCost, tick }: { url: UrlState; showCo
     const folded = trees.flatMap((t) => pathTo(t, url.session) ?? []).filter((n) => isFolded(n, choices));
     folded.forEach((n) => choose(n.id, true));
     if (folded.length) return; // comes back here once they are open
+    const node = document.querySelector(".node-session.selected");
+    if (!node) return;
     shownFor.current = target;
     // In a small window the details cover the right side.
     const inline = window.matchMedia("(max-width: 1100px)").matches ? "start" : "nearest";
-    document.querySelector(".node-session.selected")?.scrollIntoView({ block: "nearest", inline });
+    node.scrollIntoView({ block: "nearest", inline });
   });
 
   const notes = data
