@@ -8,7 +8,7 @@ import { costOf } from "./pricing.js";
 export type DB = Database.Database;
 
 /** Bumping this drops and rebuilds the index — a full rebuild costs ~15s, so migrations aren't worth writing. */
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 
 const SCHEMA = `
 CREATE TABLE file (
@@ -74,6 +74,7 @@ CREATE TABLE session (
   entrypoint       TEXT,
   ai_title         TEXT,
   custom_title     TEXT,
+  desktop_title    TEXT,
   first_prompt     TEXT,
   intro_prompt     TEXT,
   -- Recorded links only (design §12); a session with neither has no known origin.

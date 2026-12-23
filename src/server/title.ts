@@ -10,17 +10,24 @@ export interface TitleContext {
 export interface TitleInputs {
   /** A name the person gave the session themselves (`/rename`, or the app). */
   customTitle?: string | null;
+  /** The title the Claude desktop app shows for the session. */
+  desktopTitle?: string | null;
   aiTitle: string | null;
   enrichedTitle: string | null;
   firstPrompt: string | null;
-  /** The machine-written prompt that opened the session, if any; the last resort before ids. */
+  /** The machine-written prompt that opened the session, if any. */
   introPrompt?: string | null;
+  /** The opening prompt then carries the task, and `firstPrompt` is only a later follow-up. */
+  startedByCoordinator?: boolean;
   prLink: { repository: string; number: number } | null;
   cwd: string | null;
   sessionId: string;
 }
 
 const MAX_LEN = 120;
+
+/** What the desktop app calls a project thread until it has a real title. */
+const STOCK_TITLE = "Local session (from a project)";
 
 function tidy(s: string): string {
   const oneLine = s.replace(/\s+/g, " ").trim();
@@ -57,9 +64,12 @@ function fromPrompt(prompt: string, cfg: Config, ctx: TitleContext): string | nu
  */
 export function titleFor(inputs: TitleInputs, cfg: Config, ctx: TitleContext = { boilerplate: new Set() }): string {
   if (inputs.customTitle) return tidy(inputs.customTitle);
+  if (inputs.desktopTitle && inputs.desktopTitle !== STOCK_TITLE) return tidy(inputs.desktopTitle);
   if (inputs.enrichedTitle) return tidy(inputs.enrichedTitle);
-  if (inputs.aiTitle) return tidy(inputs.aiTitle);
-  for (const prompt of [inputs.firstPrompt, inputs.introPrompt]) {
+  if (inputs.aiTitle && inputs.aiTitle !== STOCK_TITLE) return tidy(inputs.aiTitle);
+  const prompts = [inputs.firstPrompt, inputs.introPrompt];
+  if (inputs.startedByCoordinator) prompts.reverse();
+  for (const prompt of prompts) {
     const title = prompt ? fromPrompt(prompt, cfg, ctx) : null;
     if (title) return title;
   }

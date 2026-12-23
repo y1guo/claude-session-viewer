@@ -32,6 +32,7 @@ interface SessionRecord {
   entrypoint: string | null;
   ai_title: string | null;
   custom_title: string | null;
+  desktop_title: string | null;
   first_prompt: string | null;
   intro_prompt: string | null;
   parent_session_id: string | null;
@@ -177,10 +178,12 @@ function titled(r: SessionRecord, ctx: RowContext): string {
   return titleFor(
     {
       customTitle: r.custom_title,
+      desktopTitle: r.desktop_title,
       aiTitle: r.ai_title,
       enrichedTitle: r.enriched_title,
       firstPrompt: r.first_prompt,
       introPrompt: r.intro_prompt,
+      startedByCoordinator: r.coordinator_id !== null,
       prLink: r.pr_repository && r.pr_number !== null ? { repository: r.pr_repository, number: r.pr_number } : null,
       cwd: r.cwd,
       sessionId: r.session_id,
@@ -387,9 +390,9 @@ export function createRoutes(db: DB): Hono {
     const q = p.get("q");
     if (q) {
       // Every field the title ladder (title.ts) can surface, so what the search matches is
-      // what the table shows. enriched_title especially: when an enricher is on it wins the
-      // ladder, and the prompt it was derived from usually shares none of its words.
-      const cols = ["cwd", "project_group", "custom_title", "enriched_title", "ai_title", "first_prompt", "intro_prompt", "project_name", "pr_repository", "session_id"];
+      // what the table shows. enriched_title especially: it outranks the prompt it was
+      // derived from, which usually shares none of its words.
+      const cols = ["cwd", "project_group", "custom_title", "desktop_title", "enriched_title", "ai_title", "first_prompt", "intro_prompt", "project_name", "pr_repository", "session_id"];
       where.push(`(${cols.map((c) => `COALESCE(${c},'') LIKE ? ESCAPE '\\'`).join(" OR ")})`);
       const like = `%${escapeLike(q)}%`;
       args.push(...cols.map(() => like));
