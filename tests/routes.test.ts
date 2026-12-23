@@ -97,6 +97,8 @@ describe("session relationships", () => {
     const r = await get<SessionsResponse>("/api/sessions?q=grandchild");
     expect(r.sessions.map((s) => s.sessionId)).toEqual(["grandchild"]);
     expect(r.ancestors.map((s) => s.sessionId)).toEqual(["child", "root"]);
+    // The whole count, though the filter shows one of them.
+    expect(r.ancestors.map((s) => s.startedCount)).toEqual([1, 2]);
   });
 
   it("returns a session's parent and children", async () => {

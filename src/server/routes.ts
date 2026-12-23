@@ -98,6 +98,8 @@ function escapeLike(s: string): string {
 interface RowContext extends TitleContext {
   cfg: Config;
   live: ReturnType<typeof readLiveSessions>;
+  /** How many sessions each session started. */
+  started: Map<string, number>;
 }
 
 function rowContext(db: DB): RowContext {
@@ -105,6 +107,9 @@ function rowContext(db: DB): RowContext {
     cfg: loadConfig(),
     live: readLiveSessions(),
     boilerplate: getBoilerplate(db),
+    started: new Map(
+      (db.prepare("SELECT parent_session_id AS id, COUNT(*) AS n FROM session WHERE parent_session_id IS NOT NULL GROUP BY 1").all() as { id: string; n: number }[]).map((r) => [r.id, r.n]),
+    ),
   };
 }
 
@@ -145,6 +150,7 @@ function toRow(r: SessionRecord, ctx: RowContext): SessionRow {
     entrypoint: r.entrypoint,
     title: titled(r, ctx),
     parentId: r.parent_session_id,
+    startedCount: ctx.started.get(r.session_id) ?? 0,
     project: r.project_id ? { id: r.project_id, name: r.project_name ?? "Project" } : null,
     coordinatorId: r.coordinator_id,
     startedAt: r.started_at,
@@ -275,7 +281,7 @@ export function createRoutes(db: DB): Hono {
       }));
       return {
         sessionId: row.sessionId,
-        title: row.title ?? row.sessionId.slice(0, 8),
+        title: row.title,
         projectGroup: row.projectGroup,
         startedAt: r.started_at ?? 0,
         endedAt: r.last_activity_at ?? r.started_at ?? 0,
@@ -302,17 +308,14 @@ export function createRoutes(db: DB): Hono {
     }
     const inRange = db.prepare(`SELECT * FROM session WHERE ${where.join(" AND ")}`).all(...args) as SessionRecord[];
     const ctx = rowContext(db);
-    const starters = new Set(
-      (db.prepare("SELECT DISTINCT parent_session_id AS id FROM session WHERE parent_session_id IS NOT NULL").all() as { id: string }[]).map((r) => r.id),
-    );
     const linked = inRange.filter(
-      (r) => r.parent_session_id || r.coordinator_id || r.agent_count > 0 || starters.has(r.session_id),
+      (r) => r.parent_session_id || r.coordinator_id || r.agent_count > 0 || ctx.started.has(r.session_id),
     );
 
     // Complete each family: ancestors first, then everything any of them started.
     const family = new Map([...linked, ...ancestorsOf(db, linked)].map((r) => [r.session_id, r]));
     const childrenOf = db.prepare("SELECT * FROM session WHERE parent_session_id = ?");
-    const queue = [...family.keys()].filter((id) => starters.has(id));
+    const queue = [...family.keys()].filter((id) => ctx.started.has(id));
     for (let id; (id = queue.pop()); ) {
       for (const child of childrenOf.all(id) as SessionRecord[]) {
         if (family.has(child.session_id)) continue;

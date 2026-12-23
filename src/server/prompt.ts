@@ -30,12 +30,11 @@ function personMessage(text: string): string | null {
   return chosen?.[2]?.trim() || null;
 }
 
-/** The opening tag of a relay that started this session, or null. */
-export function spawnRelay(text: string): { sessionId: string } | null {
+/** The coordinator whose relay started this session, or null. */
+export function spawnRelay(text: string): string | null {
   const tag = /^\s*<relay\s([^>]*)>/.exec(text)?.[1];
   if (!tag || !/reason="spawn"/.test(tag)) return null;
-  const sessionId = /session="([\w-]+)"/.exec(tag)?.[1];
-  return sessionId ? { sessionId } : null;
+  return /session="([\w-]+)"/.exec(tag)?.[1] ?? null;
 }
 
 /** Far above any real prompt. Titles are worked out per row on each request, so this is bounded. */
@@ -103,7 +102,9 @@ export function headline(text: string, boilerplate: Set<string>): string | null 
 }
 
 /** Cut long text after its first full sentence, or a clause of it, when that gives a usable name. */
-export function firstSentence(s: string, min = 12, max = 110): string {
+export function firstSentence(s: string): string {
+  const min = 12;
+  const max = 110;
   if (s.length <= 80) return s;
   for (const m of s.matchAll(/[.?!](?=\s)|[。？！]/g)) {
     const end = m.index + 1;
