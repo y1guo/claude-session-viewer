@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { createContext, useCallback, useEffect, useState } from "react";
 import type { StatsResponse } from "../shared/stats.js";
-import type { IndexStatus, LineageResponse, SessionDetailResponse, SessionsResponse, TimelineResponse, UiConfig } from "../shared/types.js";
+import type { LineageResponse, SessionDetailResponse, SessionsResponse, TimelineResponse, UiConfig } from "../shared/types.js";
 
 type Params = Record<string, string | number | null | undefined>;
 
@@ -20,8 +20,10 @@ export const fetchSession = (id: string): Promise<SessionDetailResponse> => get(
 export const fetchLineage = (params: Params): Promise<LineageResponse> => get("lineage", params);
 export const fetchTimeline = (params: Params): Promise<TimelineResponse> => get("timeline", params);
 export const fetchStats = (params: Params): Promise<StatsResponse> => get("stats", params);
-export const fetchStatus = (): Promise<IndexStatus> => get("status");
 export const fetchConfig = (): Promise<UiConfig> => get("config");
+
+const REFRESH_FAILED = "refreshfailed";
+const RECONNECT_MS = 3000;
 
 interface Loaded<T> {
   data: T | null;
@@ -42,7 +44,12 @@ export function useLoad<T>(key: string, load: () => Promise<T>, tick = 0): Loade
     let current = true;
     load()
       .then((data) => current && setState({ key, data, error: null }))
-      .catch((e: unknown) => current && setState((s) => ({ key, data: s.key === key ? s.data : null, error: e instanceof Error ? e.message : String(e) })));
+      .catch((e: unknown) => {
+        if (!current) return;
+        setState((s) => ({ key, data: s.key === key ? s.data : null, error: e instanceof Error ? e.message : String(e) }));
+        // The view keeps its old data without a word, so the refresh control has to say it.
+        if (state.key === key && state.data) window.dispatchEvent(new Event(REFRESH_FAILED));
+      });
     return () => {
       current = false;
     };
@@ -53,24 +60,86 @@ export function useLoad<T>(key: string, load: () => Promise<T>, tick = 0): Loade
   return { data: state.data, error: state.error, stale: state.key !== key, retry };
 }
 
-const REFRESH_MS = 2000;
+/** Seconds between automatic refreshes; 0 is off. */
+export const REFRESH_EVERY = [0, 5, 15, 30, 60] as const;
 
-/** Counts index changes, at most one step per REFRESH_MS: a busy session writes constantly. */
-export function useIndexTick(): number {
-  const [tick, setTick] = useState(0);
+export interface Refresh {
+  /** Goes up by one each time everything on screen should load again. */
+  tick: number;
+  now: () => void;
+  /** When everything on screen last loaded together; one panel may be newer. */
+  at: number;
+  /** The index has changed since then. */
+  pending: boolean;
+  /** The last refresh failed, so at least part of the page is still the older data. */
+  failed: boolean;
+  /** The server cannot be reached. */
+  down: boolean;
+  every: number;
+  setEvery: (seconds: number) => void;
+}
+
+export const RefreshContext = createContext<Refresh | null>(null);
+
+/**
+ * Decides when the page may change. Busy sessions rewrite the index every few seconds, and a
+ * list that follows them reorders under the reader, so by default it only notes that there is
+ * something new. A new `scope` replaces what is on screen anyway, so it loads everything again.
+ */
+export function useRefresh(scope: string): Refresh {
+  const [load, setLoad] = useState(() => ({ scope, tick: 0, at: Date.now() }));
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [down, setDown] = useState(false);
+  const [every, setEvery] = useState<number>(() => REFRESH_EVERY.find((s) => String(s) === localStorage.getItem("refresh")) ?? 0);
+
+  const now = useCallback(() => {
+    setLoad((l) => ({ ...l, tick: l.tick + 1, at: Date.now() }));
+    setPending(false);
+    setFailed(false);
+  }, []);
+  if (load.scope !== scope) {
+    setLoad({ scope, tick: load.tick + 1, at: Date.now() });
+    setPending(false);
+    setFailed(false);
+  }
+
   useEffect(() => {
-    const source = new EventSource("/api/events");
+    let source: EventSource;
     let timer: number | undefined;
-    source.addEventListener("reindexed", () => {
-      timer ??= window.setTimeout(() => {
-        timer = undefined;
-        setTick((n) => n + 1);
-      }, REFRESH_MS);
-    });
+    let lost = false;
+    const connect = (): void => {
+      source = new EventSource("/api/events");
+      source.addEventListener("reindexed", () => setPending(true));
+      source.onopen = () => {
+        setDown(false);
+        // Changes made while disconnected were never announced.
+        if (lost) setPending(true);
+        lost = false;
+      };
+      source.onerror = () => {
+        lost = true;
+        setDown(true);
+        // The browser retries a dropped connection, but gives up on an error response.
+        if (source.readyState === EventSource.CLOSED) timer = window.setTimeout(connect, RECONNECT_MS);
+      };
+    };
+    const onFailed = (): void => setFailed(true);
+    connect();
+    window.addEventListener(REFRESH_FAILED, onFailed);
     return () => {
       source.close();
       window.clearTimeout(timer);
+      window.removeEventListener(REFRESH_FAILED, onFailed);
     };
   }, []);
-  return tick;
+
+  useEffect(() => {
+    localStorage.setItem("refresh", String(every));
+    if (!every) return;
+    const timer = window.setInterval(() => !document.hidden && now(), every * 1000);
+    return () => window.clearInterval(timer);
+  }, [every, now]);
+
+  return { tick: load.tick, now, at: load.at, pending, failed, down, every, setEvery };
 }
