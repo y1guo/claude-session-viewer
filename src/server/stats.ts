@@ -199,7 +199,7 @@ export function computeStats(db: DB, q: StatsQuery): StatsResponse {
       sessions: sessionTotals.sessions,
       subagents: sessionTotals.subagents,
       userTurns: sessionTotals.turns,
-      activeSeconds: sessionTotals.active,
+      activeSeconds: Math.round(sessionTotals.active),
       peakContext: sessionTotals.peak,
     },
     buckets: [...buckets.values()].sort((a, b) => a.start - b.start),

@@ -234,6 +234,36 @@ describe("indexOnce", () => {
     expect(read()).toEqual({ user_turns: 2, active_seconds: 30 });
   });
 
+  it("counts each minute of active time once when records are out of time order", () => {
+    const path = join(projectDir(), "sess-order.jsonl");
+    const at = (time: string) => line(userTurn("sess-order", `2026-09-01T${time}.000Z`, "x", null));
+    const active = () => (db.prepare("SELECT active_seconds AS s FROM session WHERE session_id='sess-order'").get() as { s: number }).s;
+    // 10:03 is written late, and joins two gaps that are each under five minutes.
+    const start = at("10:00:00") + at("10:06:00") + at("10:03:00") + at("10:07:00");
+    writeFileSync(path, start);
+    indexOnce(db, defaultConfig);
+    expect(active()).toBe(420);
+
+    // An older record appended alone must not move the clock back for the next one.
+    writeFileSync(path, start + at("10:05:00"));
+    indexOnce(db, defaultConfig);
+    writeFileSync(path, start + at("10:05:00") + at("10:08:00"));
+    indexOnce(db, defaultConfig);
+    expect(active()).toBe(480);
+  });
+
+  it("keeps parts of a second, so many small appends add up to the right active time", () => {
+    const path = join(projectDir(), "sess-small.jsonl");
+    let text = "";
+    for (const time of ["10:00:00.000", "10:00:00.400", "10:00:00.800", "10:00:01.200", "10:00:01.600", "10:00:02.000"]) {
+      text += line(userTurn("sess-small", `2026-09-01T${time}Z`, "x", null));
+      writeFileSync(path, text);
+      indexOnce(db, defaultConfig);
+    }
+    const row = db.prepare("SELECT active_seconds AS s FROM session WHERE session_id='sess-small'").get() as { s: number };
+    expect(row.s).toBeCloseTo(2);
+  });
+
   it("treats a backwards mtime as a rewrite, not an append", () => {
     const path = join(projectDir(), "sess-mt.jsonl");
     writeFileSync(path, line(assistant("sess-mt", "old1", "2026-09-01T10:00:00.000Z", 100)));

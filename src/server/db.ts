@@ -8,7 +8,7 @@ import { costOf } from "./pricing.js";
 export type DB = Database.Database;
 
 /** Bumping this drops and rebuilds the index — a full rebuild costs ~15s, so migrations aren't worth writing. */
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 const SCHEMA = `
 CREATE TABLE file (
@@ -97,7 +97,7 @@ CREATE TABLE session (
   started_at       INTEGER,
   last_activity_at INTEGER,
   user_turns       INTEGER NOT NULL DEFAULT 0,
-  active_seconds   INTEGER NOT NULL DEFAULT 0,
+  active_seconds   REAL NOT NULL DEFAULT 0, -- added to every few seconds while live; rounded only when read
   api_calls        INTEGER NOT NULL DEFAULT 0,
   peak_context     INTEGER NOT NULL DEFAULT 0,
   -- The model of the request that hit peak_context. The context % must be measured

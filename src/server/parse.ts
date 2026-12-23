@@ -190,7 +190,7 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
   delta.bytesParsed = fromOffset + lastNewline + 1;
 
   const seenMessageIds = new Set<string>();
-  let prevTs = priorLastTs;
+  const times: number[] = [];
 
   for (const line of text.split("\n")) {
     if (!line) continue;
@@ -214,11 +214,7 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
         ts = parsed;
         if (delta.firstTs === null || ts < delta.firstTs) delta.firstTs = ts;
         if (delta.lastTs === null || ts > delta.lastTs) delta.lastTs = ts;
-        if (prevTs !== null) {
-          const gap = (ts - prevTs) / 1000;
-          if (gap > 0 && gap <= activeGapSeconds) delta.activeSecondsDelta += gap;
-        }
-        prevTs = ts;
+        times.push(ts);
       }
     }
 
@@ -307,6 +303,15 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
         break;
       }
     }
+  }
+
+  // Records are not written in time order, and time already counted must not count again.
+  let prevTs = priorLastTs;
+  for (const ts of times.sort((a, b) => a - b)) {
+    const gap = prevTs === null ? 0 : (ts - prevTs) / 1000;
+    if (gap < 0) continue;
+    if (gap <= activeGapSeconds) delta.activeSecondsDelta += gap;
+    prevTs = ts;
   }
 
   return delta;
