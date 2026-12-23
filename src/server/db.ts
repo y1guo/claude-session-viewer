@@ -148,7 +148,7 @@ export function openDb(path: string): DB {
 
   const version = (db.pragma("user_version", { simple: true }) as number) ?? 0;
   if (version !== SCHEMA_VERSION) {
-    carryEnrichment(db);
+    carryTitles(db);
     for (const t of ["file", "request", "api_error", "session", "agent", "meta", "boilerplate"]) {
       db.exec(`DROP TABLE IF EXISTS ${t}`);
     }
@@ -159,11 +159,19 @@ export function openDb(path: string): DB {
 }
 
 /**
- * Enriched titles come from an external service, not from the transcripts, so a rebuild must
- * not discard them. They wait in their own table until the index has its sessions back.
+ * Enriched and desktop titles do not come from the transcripts, so a rebuild must not discard
+ * them: the service may be slow and the app's file gone. They wait in their own tables until
+ * the index has its sessions back.
  */
-function carryEnrichment(db: DB): void {
+function carryTitles(db: DB): void {
   const columns = (db.pragma("table_info(session)") as { name: string }[]).map((c) => c.name);
+  if (columns.includes("desktop_title")) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS carried_desktop_title (session_id TEXT PRIMARY KEY, title TEXT);
+      INSERT OR REPLACE INTO carried_desktop_title
+        SELECT session_id, desktop_title FROM session WHERE desktop_title IS NOT NULL;
+    `);
+  }
   if (!["enriched_title", "enrich_key", "enrich_attempted_at"].every((c) => columns.includes(c))) return;
   db.exec(`
     CREATE TABLE IF NOT EXISTS carried_enrichment (session_id TEXT PRIMARY KEY, title TEXT, key TEXT, attempted_at INTEGER);
@@ -172,13 +180,23 @@ function carryEnrichment(db: DB): void {
   `);
 }
 
-export function restoreEnrichment(db: DB): void {
-  if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'carried_enrichment'").get()) return;
-  db.exec(`
-    UPDATE session SET enriched_title = c.title, enrich_key = c.key, enrich_attempted_at = c.attempted_at
-      FROM carried_enrichment c WHERE c.session_id = session.session_id AND session.enrich_attempted_at IS NULL;
-    DROP TABLE carried_enrichment;
-  `);
+export function restoreTitles(db: DB): void {
+  const waiting = (table: string): boolean =>
+    db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) !== undefined;
+  if (waiting("carried_enrichment")) {
+    db.exec(`
+      UPDATE session SET enriched_title = c.title, enrich_key = c.key, enrich_attempted_at = c.attempted_at
+        FROM carried_enrichment c WHERE c.session_id = session.session_id AND session.enrich_attempted_at IS NULL;
+      DROP TABLE carried_enrichment;
+    `);
+  }
+  if (waiting("carried_desktop_title")) {
+    db.exec(`
+      UPDATE session SET desktop_title = c.title
+        FROM carried_desktop_title c WHERE c.session_id = session.session_id AND session.desktop_title IS NULL;
+      DROP TABLE carried_desktop_title;
+    `);
+  }
 }
 
 export interface FileState {

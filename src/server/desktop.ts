@@ -20,6 +20,8 @@ interface DesktopTitle {
 /** The app rewrites these files often, so an unchanged one is not parsed again. */
 const cache = new Map<string, { mtime: number; entry: DesktopTitle | null }>();
 
+let warned = false;
+
 function readTitle(path: string): DesktopTitle | null {
   const mtime = statSync(path).mtimeMs;
   const cached = cache.get(path);
@@ -36,8 +38,14 @@ export function syncDesktopTitles(db: DB, dir: string = desktopSessionsDir()): n
   let files: string[];
   try {
     files = readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => /(?:^|[\\/])local_[^\\/]+\.json$/.test(f));
-  } catch {
-    return 0; // the desktop app is not installed
+  } catch (err) {
+    // No folder: the desktop app is not installed. Anything else would leave sessions with
+    // worse names for no visible reason, so say it, once.
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT" && !warned) {
+      warned = true;
+      console.warn("desktop titles: cannot read the app's session folder:", err);
+    }
+    return 0;
   }
   const titles = new Map<string, string>();
   for (const file of files) {

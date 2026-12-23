@@ -920,7 +920,7 @@ CREATE VIRTUAL TABLE msg_fts USING fts5(
   no auth and no outbound calls; this raises the stakes on all three, and the state dir
   should be created `0700`.
 - **A schema bump rebuilds everything, and used to destroy enrichment.** *(Fixed in
-  `SCHEMA_VERSION` 8: `carryEnrichment` / `restoreEnrichment` in `db.ts`.)*
+  `SCHEMA_VERSION` 8: `carryTitles` / `restoreTitles` in `db.ts`.)*
   Observed on 2026-09-15: restarting the service onto `SCHEMA_VERSION = 7` dropped the
   tables, and with them all 2,630 `enriched_title` values, which then refetch from an
   external CLI at 200 per 2 minutes — ~25 minutes of degraded titles. Enriched titles come

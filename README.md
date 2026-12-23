@@ -213,7 +213,7 @@ cached per id.
 ## Notes
 
 - The index lives in `~/.local/state/claude-session-viewer/index.db`. Deleting it is
-  safe; it rebuilds from the transcripts.
+  safe; it rebuilds from the transcripts and the desktop app's titles.
 - The index mirrors the filesystem: if you delete a transcript, it leaves the viewer too.
 - It binds `127.0.0.1` only and rejects requests whose `Host` header isn't loopback, so a
   web page can't reach it by DNS rebinding. There is no auth and it serves your own prompt

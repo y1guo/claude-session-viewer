@@ -213,5 +213,5 @@ indexer, run `npm test` — these are the cases that matter:
   or the Claude desktop app's folder.
 - **Bind `127.0.0.1` only.** There is no auth, so listening on `0.0.0.0` would expose
   your prompt text to the network.
-- **No outbound network calls, no telemetry.** Session titles are derived from your own
-  prompts; this tool is local-only by design.
+- **No outbound network calls, no telemetry.** Session titles come from local files,
+  often your own prompts; this tool is local-only by design.
