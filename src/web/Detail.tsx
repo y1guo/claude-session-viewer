@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { sumCost } from "../shared/cost.js";
-import type { AgentRow, ModelUsage, SessionDetailResponse } from "../shared/types.js";
-import { fetchSession } from "./api.js";
+import type { AgentRow, ModelUsage, SessionDetailResponse, SessionRow } from "../shared/types.js";
+import { fetchSession, useLoad } from "./api.js";
 import { useTooltip } from "./charts.js";
-import { absolute, duration, tokens, usd } from "./format.js";
+import { absolute, duration, plural, tokens, usd } from "./format.js";
+import { buildForest, foldRepeats } from "./tree.js";
+import { Context, Failed, Icon, originOf, Skeleton, Status } from "./ui.js";
+import { follow, navigate, toUrl, type UrlState } from "./url.js";
 
 /**
  * Model and effort for one agent, one line per combination it ran as. The two columns list
@@ -116,9 +119,11 @@ function AgentTable({ data, showCost }: { data: SessionDetailResponse; showCost:
       .flatMap((line) => [line, ...subagents(line.key, depth + 1)]);
 
   const header = (key: AgentSort, label: string, numeric = true): JSX.Element => (
-    <th className={`sortable${numeric ? " num" : ""}`} onClick={() => toggleSort(key)}>
-      {label}
-      {sortKey === key && <span className="caret">{dir === "desc" ? " ▾" : " ▴"}</span>}
+    <th className={numeric ? "num" : undefined} aria-sort={sortKey !== key ? undefined : dir === "desc" ? "descending" : "ascending"}>
+      <button className="sortable" onClick={() => toggleSort(key)}>
+        {label}
+        {sortKey === key && <span className="caret" aria-hidden>{dir === "desc" ? " ▾" : " ▴"}</span>}
+      </button>
     </th>
   );
 
@@ -157,7 +162,7 @@ function AgentTable({ data, showCost }: { data: SessionDetailResponse; showCost:
         <tbody>
           {lines.map((l) => (
             <tr key={l.key} className={l.depth === 0 ? "main-agent" : undefined}>
-              <td style={{ paddingLeft: 8 + (l.depth > 0 ? (l.depth - 1) * 16 + 12 : 0) }}>{l.label}</td>
+              <td style={{ paddingLeft: l.depth * 14 }}>{l.label}</td>
               <RunsAs usage={l.usage} />
               <td className="num">{l.apiCalls}</td>
               <td className="num">{tokens(l.peakContext)}</td>
@@ -214,13 +219,14 @@ function SpendByModel({ data, showCost }: { data: SessionDetailResponse; showCos
     subCalls: list.reduce((n, r) => n + r.subCalls, 0),
     subCost: sumCost(list.map((r) => r.subCost)),
   };
+  const split = data.agents.length > 0;
   const cells = (r: Row): JSX.Element => (
     <>
       <td className="num">{r.mainCalls || "—"}</td>
       {showCost && <td className="num">{r.mainCalls ? usd(r.mainCost) : "—"}</td>}
-      <td className="num">{r.subCalls || "—"}</td>
-      {showCost && <td className="num">{r.subCalls ? usd(r.subCost) : "—"}</td>}
-      {showCost && <td className="num">{usd(totalCost(r))}</td>}
+      {split && <td className="num">{r.subCalls || "—"}</td>}
+      {split && showCost && <td className="num">{r.subCalls ? usd(r.subCost) : "—"}</td>}
+      {split && showCost && <td className="num">{usd(totalCost(r))}</td>}
     </>
   );
 
@@ -230,11 +236,11 @@ function SpendByModel({ data, showCost }: { data: SessionDetailResponse; showCos
         <thead>
           <tr>
             <th>Model</th>
-            <th className="num">Main calls</th>
-            {showCost && <th className="num">Main cost</th>}
-            <th className="num">Subagent calls</th>
-            {showCost && <th className="num">Subagent cost</th>}
-            {showCost && <th className="num">Total cost</th>}
+            <th className="num">{split ? "Main calls" : "Calls"}</th>
+            {showCost && <th className="num">{split ? "Main cost" : "Est. cost"}</th>}
+            {split && <th className="num">Sub calls</th>}
+            {split && showCost && <th className="num">Sub cost</th>}
+            {split && showCost && <th className="num">Total</th>}
           </tr>
         </thead>
         <tbody>
@@ -263,99 +269,192 @@ function SpendByModel({ data, showCost }: { data: SessionDetailResponse; showCos
   );
 }
 
-export function Detail({ id, showCost, onClose }: { id: string; showCost: boolean; onClose: () => void }): JSX.Element {
-  const [data, setData] = useState<SessionDetailResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
+function CopyButton({ text, children }: { text: string; children: ReactNode }): JSX.Element {
+  const [copied, setCopied] = useState(false);
   useEffect(() => {
-    let cancelled = false;
-    fetchSession(id)
-      .then((d) => !cancelled && setData(d))
-      .catch((e: unknown) => !cancelled && setError(String(e)));
-    return () => {
-      cancelled = true;
-    };
-  }, [id]);
-
-  if (error) return <div className="detail pad">{error}</div>;
-  if (!data) return <div className="detail pad muted">Loading…</div>;
-  const s = data.session;
-
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
   return (
-    <div className="detail">
-      <div className="detail-head">
-        <div>
-          <h2>{s.title}</h2>
-          <p className="muted mono small">{s.cwd}</p>
-        </div>
-        <button onClick={onClose} aria-label="Close">
-          ✕
-        </button>
-      </div>
-
-      <div className="stat-grid">
-        <div>
-          <span className="stat-label">Own calls</span>
-          <span className="stat-value">{s.apiCalls}</span>
-        </div>
-        <div>
-          <span className="stat-label">With subagents</span>
-          <span className="stat-value">{s.rollup.apiCalls}</span>
-        </div>
-        <div>
-          <span className="stat-label">Peak context</span>
-          <span className="stat-value">{tokens(s.peakContext)}</span>
-        </div>
-        <div>
-          <span className="stat-label">Output</span>
-          <span className="stat-value">{tokens(s.outputTokens)}</span>
-        </div>
-        <div>
-          <span className="stat-label">Active</span>
-          <span className="stat-value">{duration(s.activeSeconds)}</span>
-        </div>
-        <div>
-          <span className="stat-label">Turns</span>
-          <span className="stat-value">{s.userTurns}</span>
-        </div>
-        {showCost && s.rollup.costUsd !== null && (
-          <>
-            <div>
-              <span className="stat-label">Own cost</span>
-              <span className="stat-value">{usd(s.costUsd)}</span>
-            </div>
-            <div>
-              <span className="stat-label">With subagents</span>
-              <span className="stat-value">{usd(s.rollup.costUsd)}</span>
-            </div>
-          </>
-        )}
-      </div>
-
-      <p className="muted small">
-        {s.entrypoint ?? "?"} · CC {s.ccVersion ?? "?"} · {absolute(s.startedAt)} → {absolute(s.lastActivityAt)}
-      </p>
-
-      <h3>Spend by model</h3>
-      <SpendByModel data={data} showCost={showCost} />
-
-      <h3>Context growth</h3>
-      {/* Keyed by the loaded session (not the requested id, which changes before its data
-          arrives) so hover state never indexes into another session's series. */}
-      <ContextSpark key={data.session.sessionId} series={data.series} errors={data.errors} agents={data.agents} limit={data.contextLimit} />
-
-      {/* Last: the only section that grows with the session. */}
-      <h3>Agents (main + {data.agents.length} subagents)</h3>
-      <AgentTable data={data} showCost={showCost} />
-    </div>
+    <button className="button" title={text} onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}>
+      <Icon name={copied ? "check" : "copy"} size={14} />
+      {copied ? "Copied" : children}
+    </button>
   );
 }
 
-/** Per-call context occupancy — makes compaction points and context bloat visible. */
+const shellQuote = (s: string): string => `'${s.replace(/'/g, "'\\''")}'`;
+
+function Relative({ row, url }: { row: SessionRow; url: UrlState }): JSX.Element {
+  return (
+    <a className="relative" href={toUrl({ ...url, session: row.sessionId })} onClick={(e) => follow(e, { session: row.sessionId })}>
+      <Status live={row.live} />
+      <span className="relative-title">{row.title}</span>
+      <span className="muted">{duration(row.activeSeconds)}</span>
+    </a>
+  );
+}
+
+/** Who started this session, and what it started in turn. */
+function Lineage({ data, url }: { data: SessionDetailResponse; url: UrlState }): JSX.Element {
+  const { session: s, parent, children } = data;
+  const [open, setOpen] = useState<string | null>(null);
+  const linked = s.parentId || s.coordinatorId || children.length > 0;
+  return (
+    <section>
+      <div className="section-head">
+        <h3>Relationships</h3>
+        {linked && <button className="link" onClick={() => navigate({ view: "map", group: "", range: "All" })}>Show in map</button>}
+      </div>
+      <dl className="lineage">
+        <dt>Origin</dt>
+        <dd>
+          {parent ? <Relative row={parent} url={url} /> : s.parentId ? "Started by a session whose transcript is no longer on this computer" : originOf(s)}
+          {s.coordinatorId && <p className="muted">The coordinator runs in the cloud, so its own transcript is not here.</p>}
+        </dd>
+        {children.length > 0 && (
+          <>
+            <dt>Started</dt>
+            <dd>
+              {foldRepeats(buildForest(children.map((c) => ({ ...c, parentId: null })))).map((it) =>
+                it.kind === "one" ? (
+                  <Relative key={it.node.row.sessionId} row={it.node.row} url={url} />
+                ) : (
+                  <div key={it.key}>
+                    <button className="relative" aria-expanded={open === it.key} onClick={() => setOpen(open === it.key ? null : it.key)}>
+                      <span className="relative-title">{it.title}</span>
+                      <span className="count">{it.nodes.length}</span>
+                    </button>
+                    {open === it.key && <div className="indent">{it.nodes.map((n) => <Relative key={n.row.sessionId} row={n.row} url={url} />)}</div>}
+                  </div>
+                ),
+              )}
+            </dd>
+          </>
+        )}
+      </dl>
+    </section>
+  );
+}
+
+/** Close, handing focus back to the session in the view behind so the reader keeps their place. */
+function close(): void {
+  const origin = document.querySelector<HTMLElement | SVGElement>("main [aria-current='true']");
+  navigate({ session: "" });
+  origin?.focus({ preventScroll: true });
+}
+
+export function Detail({ id, url, showCost, tick }: { id: string; url: UrlState; showCost: boolean; tick: number }): JSX.Element {
+  const { data, error, stale, retry } = useLoad(id, () => fetchSession(id), tick);
+  const [wide, setWide] = useState(false);
+
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    panel.current?.scrollTo(0, 0);
+    // Opened from the keyboard: the panel comes after the whole list in tab order.
+    if (document.activeElement?.matches(":focus-visible")) panel.current?.focus();
+  }, [id]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      // The jump box closes itself first.
+      if (e.key === "Escape" && !document.querySelector("dialog[open]")) close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const s = data?.session;
+  const facts: [string, ReactNode, ReactNode?][] = s
+    ? [
+        ["Active time", duration(s.activeSeconds)],
+        ["Peak context", tokens(s.peakContext), <Context key="c" peak={s.peakContext} limit={s.contextLimit} />],
+        ["Turns", s.userTurns.toLocaleString()],
+        ["API calls", s.apiCalls.toLocaleString(), s.rollup.agentCount > 0 && `${s.rollup.apiCalls.toLocaleString()} with subagents`],
+        ["Output", tokens(s.outputTokens), s.rollup.agentCount > 0 && `${tokens(s.rollup.outputTokens)} with subagents`],
+        ...(showCost && s.rollup.costUsd !== null
+          ? [["Est. cost", usd(s.rollup.costUsd), s.rollup.agentCount > 0 && `${usd(s.costUsd)} without subagents`] as [string, ReactNode, ReactNode]]
+          : []),
+      ]
+    : [];
+
+  return (
+    <aside className={`inspector${wide ? " wide" : ""}${stale ? " stale" : ""}`} aria-label="Session details" ref={panel} tabIndex={-1}>
+      <div className="inspector-bar">
+        {s ? <Status live={s.live} label /> : <span />}
+        <span>
+          <button className="icon-button" onClick={() => setWide(!wide)} aria-label={wide ? "Narrow panel" : "Widen panel"} aria-pressed={wide}>
+            <Icon name="expand" />
+          </button>
+          <button className="icon-button" onClick={close} aria-label="Close details">
+            <Icon name="close" />
+          </button>
+        </span>
+      </div>
+      {error && !data && <Failed message={error} retry={retry} />}
+      {!error && !data && <Skeleton />}
+      {data && s && (
+        <>
+          <h2 className="inspector-title">{s.title}</h2>
+          <p className="inspector-meta">
+            <span title={s.cwd ?? undefined}>{s.projectGroup}</span>
+            {s.project && <span className="project">{s.project.name}</span>}
+            {s.gitBranch && <span>{s.gitBranch}</span>}
+            {s.liveName && s.liveName !== s.title && <span title="Name of the running session in Claude Code">{s.liveName}</span>}
+            <span>
+              {absolute(s.startedAt)} to {absolute(s.lastActivityAt)}
+            </span>
+          </p>
+          <div className="actions">
+            <CopyButton text={`${s.cwd ? `cd ${shellQuote(s.cwd)} && ` : ""}claude --resume ${shellQuote(s.sessionId)}`}>Copy resume command</CopyButton>
+            <CopyButton text={s.filePath}>Copy transcript path</CopyButton>
+          </div>
+
+          <dl className="facts">
+            {facts.map(([label, value, note]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+                {note && <small>{note}</small>}
+              </div>
+            ))}
+          </dl>
+          {showCost && s.rollup.costUsd !== null && <p className="muted small">Costs use API list prices. They are not your bill.</p>}
+
+          <Lineage key={`l-${s.sessionId}`} data={data} url={url} />
+
+          <section>
+            <h3>Context growth</h3>
+            {/* Keyed by the loaded session (not the requested id, which changes before its data
+                arrives) so hover state never indexes into another session's series. */}
+            <ContextSpark key={s.sessionId} series={data.series} errors={data.errors} agents={data.agents} limit={data.contextLimit} />
+          </section>
+
+          <section>
+            <h3>Spend by model</h3>
+            <SpendByModel data={data} showCost={showCost} />
+          </section>
+
+          {/* Last: the only section that grows with the session. */}
+          <section>
+            <h3>{data.agents.length ? `Main agent and ${plural(data.agents.length, "subagent")}` : "Agent"}</h3>
+            <AgentTable data={data} showCost={showCost} />
+          </section>
+
+          <p className="muted small">
+            Claude Code {s.ccVersion ?? "version unknown"} · {s.sessionId}
+          </p>
+        </>
+      )}
+    </aside>
+  );
+}
+
 const agentType = (a: AgentRow): string => a.agentType ?? "agent";
 
 type ApiErrors = SessionDetailResponse["errors"];
 
+/** Per-call context occupancy — makes compaction points and context bloat visible. */
 function ContextSpark({
   series,
   errors,
@@ -478,6 +577,7 @@ function ContextSpark({
         onKeyDown={onKey}
       >
         <svg className="spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" role="img" aria-label="Context tokens per request">
+          <polygon points={`0,${h} ${points} ${w},${h}`} className="spark-area" />
           <polyline points={points} fill="none" stroke="currentColor" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
           {hover !== null && (
             <line x1={x(hover)} x2={x(hover)} y1={0} y2={h} className="spark-guide" vectorEffect="non-scaling-stroke" />

@@ -1,16 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { LiveStatus, TimelineResponse, TimelineSession } from "../shared/types.js";
-import { useTooltip } from "./charts.js";
-import { Detail } from "./Detail.js";
-import { duration, tokens, usd } from "./format.js";
+import type { LiveStatus, TimelineSession } from "../../shared/types.js";
+import { fetchTimeline, useLoad } from "../api.js";
+import { useTooltip } from "../charts.js";
+import { duration, plural, tokens, usd } from "../format.js";
+import { Failed, Page, pickRange, RangePicker, rangeStart, Skeleton } from "../ui.js";
+import { navigate, type UrlState } from "../url.js";
 
-const RANGES = [
-  { label: "6h", ms: 6 * 3600_000 },
-  { label: "24h", ms: 24 * 3600_000 },
-  { label: "3d", ms: 3 * 24 * 3600_000 },
-  { label: "7d", ms: 7 * 24 * 3600_000 },
-  { label: "30d", ms: 30 * 24 * 3600_000 },
-];
+const RANGES = ["6h", "24h", "3d", "7d", "30d"] as const;
 
 const LANE_H = 16;
 const LANE_GAP = 3;
@@ -20,10 +16,10 @@ const LABEL_W = 170;
 const MIN_BAR_PX = 3;
 
 const STATUS_VAR: Record<LiveStatus, string> = {
-  busy: "--busy",
-  idle: "--idle",
-  running: "--running",
-  recent: "--recent",
+  busy: "--live",
+  idle: "--waiting",
+  running: "--live",
+  recent: "--series-1",
   ended: "--series-1",
 };
 
@@ -57,9 +53,12 @@ function tickMarks(from: number, to: number): { at: number; label: string }[] {
   const hour = 3600_000;
   const step = span <= 12 * hour ? hour : span <= 3 * 24 * hour ? 6 * hour : span <= 10 * 24 * hour ? 24 * hour : 7 * 24 * hour;
   const out: { at: number; label: string }[] = [];
-  const start = Math.ceil(from / step) * step;
-  for (let t = start; t <= to; t += step) {
-    const d = new Date(t);
+  // Count from local midnight, and by the calendar, so clock changes don't shift later ticks.
+  const d = new Date(from);
+  d.setHours(0, 0, 0, 0);
+  for (; d.getTime() <= to; d.setHours(d.getHours() + step / hour)) {
+    const t = d.getTime();
+    if (t < from) continue;
     out.push({
       at: t,
       label:
@@ -71,46 +70,21 @@ function tickMarks(from: number, to: number): { at: number; label: string }[] {
   return out;
 }
 
-export default function Activity({ groups, showCost }: { groups: string[]; showCost: boolean }): JSX.Element {
-  const [range, setRange] = useState("24h");
-  const [group, setGroup] = useState("");
-  const [data, setData] = useState<TimelineResponse | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [stale, setStale] = useState(false);
+export default function Timeline({ url, showCost, tick }: { url: UrlState; showCost: boolean; tick: number }): JSX.Element {
+  const range = pickRange(RANGES, url.range, url.range === "All" || url.range === "90d" ? "30d" : "24h");
+  const { data, error, stale, retry } = useLoad(`${range}|${url.group}`, () => fetchTimeline({ from: rangeStart(range), to: Date.now(), group: url.group }), tick);
   const { show, hide, node } = useTooltip();
   const boxRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(1100);
 
+  // The inspector opening beside the chart changes its width without a window resize.
   useEffect(() => {
-    const measure = (): void => setWidth(Math.max(600, boxRef.current?.clientWidth ?? 1100));
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    const box = boxRef.current;
+    if (!box) return;
+    const observer = new ResizeObserver(() => setWidth(Math.max(600, box.clientWidth)));
+    observer.observe(box);
+    return () => observer.disconnect();
   }, []);
-
-  const query = useMemo(() => {
-    const preset = RANGES.find((r) => r.label === range) ?? RANGES[1]!;
-    const p = new URLSearchParams({ from: String(Date.now() - preset.ms), to: String(Date.now()) });
-    if (group) p.set("group", group);
-    return p.toString();
-  }, [range, group]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setStale(true);
-    fetch(`/api/timeline?${query}`)
-      .then((r) => r.json() as Promise<TimelineResponse>)
-      .then((d) => {
-        if (!cancelled) {
-          setData(d);
-          setStale(false);
-        }
-      })
-      .catch((e: unknown) => console.error(e));
-    return () => {
-      cancelled = true;
-    };
-  }, [query]);
 
   const layout = useMemo(() => {
     if (!data) return null;
@@ -143,54 +117,31 @@ export default function Activity({ groups, showCost }: { groups: string[]; showC
     return { rows, height: Math.max(120, y + 10), x, plotW, span };
   }, [data, width]);
 
-  if (!data || !layout) return <p className="pad muted">Loading…</p>;
-
-  const ticks = tickMarks(data.from, data.to);
+  const ticks = data ? tickMarks(data.from, data.to) : [];
 
   return (
-    <div ref={boxRef} style={{ opacity: stale ? 0.6 : 1, transition: "opacity 120ms" }}>
-      <div className="toolbar">
-        <div className="presets" role="group" aria-label="Time range">
-          {RANGES.map((r) => (
-            <button key={r.label} className={range === r.label ? "active" : ""} onClick={() => setRange(r.label)}>
-              {r.label}
-            </button>
-          ))}
-        </div>
-        <select value={group} onChange={(e) => setGroup(e.target.value)} aria-label="Project group">
-          <option value="">All projects</option>
-          {groups.map((g) => (
-            <option key={g} value={g}>
-              {g}
-            </option>
-          ))}
-        </select>
-        <span className="muted small">
-          {data.sessions.length} sessions
-          {data.omitted > 0 && ` · ${data.omitted} older ones not drawn`}
-        </span>
-      </div>
-
+    <Page
+      title="Timeline"
+      note={data ? `${plural(data.sessions.length, "session")}${data.omitted > 0 ? `, ${data.omitted} older ones not drawn` : ""}` : "\u00a0"}
+      tools={<RangePicker options={RANGES} value={range} />}
+    >
+      <div ref={boxRef} className={`timeline-box${stale ? " stale" : ""}`}>
+      {error && !data && <Failed message={error} retry={retry} />}
+      {!error && !data && <Skeleton />}
+      {data && layout && data.sessions.length > 0 && (
+      <>
       <div className="legend">
-        <span className="legend-item">
-          <span className="legend-swatch" style={{ background: "var(--series-1)" }} /> session
-        </span>
-        <span className="legend-item">
-          <span className="legend-swatch" style={{ background: "var(--series-3)", height: 4 }} /> subagent
-        </span>
-        <span className="legend-item">
-          <span className="legend-swatch" style={{ background: "var(--busy)" }} /> busy now
-        </span>
-        <span className="legend-item">
-          <span className="legend-swatch" style={{ background: "var(--idle)" }} /> idle now
-        </span>
+        <span><i style={{ background: "var(--series-1)" }} />Session</span>
+        <span><i style={{ background: "var(--series-3)", height: 3 }} />Subagent</span>
+        <span><i style={{ background: "var(--live)" }} />Working now</span>
+        <span><i style={{ background: "var(--waiting)" }} />Waiting for you</span>
       </div>
 
       <svg
         className="chart timeline"
         viewBox={`0 0 ${width} ${layout.height + 22}`}
-        role="img"
-        aria-label="Sessions over time, grouped by project"
+        role="group"
+        aria-label="Sessions over time, grouped by folder"
       >
         {ticks.map((t) => (
           <g key={t.at}>
@@ -216,7 +167,7 @@ export default function Activity({ groups, showCost }: { groups: string[]; showC
                 const w = Math.max(MIN_BAR_PX, layout.x(s.endedAt) - x0);
                 const clippedStart = s.startedAt < data.from;
                 const rows = [
-                  { label: "Project", value: s.projectGroup },
+                  { label: "Folder", value: s.projectGroup },
                   { label: "Duration", value: duration(Math.round((s.endedAt - s.startedAt) / 1000)) },
                   { label: "API calls", value: s.apiCalls.toLocaleString() },
                   { label: "Peak context", value: tokens(s.peakContext) },
@@ -226,7 +177,7 @@ export default function Activity({ groups, showCost }: { groups: string[]; showC
                 return (
                   <g key={s.sessionId}>
                     <rect
-                      className="mark session-bar"
+                      className={`mark session-bar${url.session === s.sessionId ? " selected" : ""}`}
                       x={x0}
                       y={y}
                       width={w}
@@ -235,9 +186,14 @@ export default function Activity({ groups, showCost }: { groups: string[]; showC
                       fill={`var(${STATUS_VAR[s.live]})`}
                       opacity={clippedStart ? 0.75 : 1}
                       tabIndex={0}
-                      onClick={() => setSelected(s.sessionId)}
+                      role="button"
+                      aria-label={`${s.title}, ${rows[1]!.value}`}
+                      aria-current={url.session === s.sessionId || undefined}
+                      onClick={() => navigate({ session: s.sessionId })}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") setSelected(s.sessionId);
+                        if (e.key !== "Enter" && e.key !== " ") return;
+                        e.preventDefault();
+                        navigate({ session: s.sessionId });
                       }}
                       onMouseMove={(e) => show(e, s.title, rows)}
                       onFocus={(e) => {
@@ -282,9 +238,16 @@ export default function Activity({ groups, showCost }: { groups: string[]; showC
         ))}
       </svg>
 
-      {data.sessions.length === 0 && <p className="pad muted">No sessions in this range.</p>}
+      </>
+      )}
+      {data?.sessions.length === 0 && (
+        <div className="empty">
+          <strong>Nothing ran in this range</strong>
+          <p>Try a longer time range.</p>
+        </div>
+      )}
+      </div>
       {node}
-      {selected && <Detail id={selected} showCost={showCost} onClose={() => setSelected(null)} />}
-    </div>
+    </Page>
   );
 }

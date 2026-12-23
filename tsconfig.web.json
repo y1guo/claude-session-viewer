@@ -12,5 +12,5 @@
     "types": ["vite/client"],
     "verbatimModuleSyntax": true
   },
-  "include": ["src/web", "src/shared"]
+  "include": ["src/web", "src/shared", "tests/web.test.ts"]
 }
