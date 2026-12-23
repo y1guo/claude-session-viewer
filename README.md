@@ -79,7 +79,7 @@ Logs go to `~/Library/Logs/claude-session-viewer/`. They only carry lifecycle li
 Four views on the same index:
 
 - **Map** — which session started which, drawn left to right: project, session, the
-  sessions it launched, and its subagents. Only links Claude Code recorded are drawn.
+  sessions it launched, and its subagents. Only links that Claude Code or a parent source recorded are drawn.
 - **Timeline** — every session in the range, grouped by folder, with
   subagents drawn on a rail beneath their parent. Concurrent sessions stack, so you can
   see at a glance how much was running at once. Click any bar for the detail panel.
@@ -157,6 +157,8 @@ in it is optional:
 - `showCost` — set `false` to hide cost estimates entirely.
 - `enrichers` — **disabled by default.** Resolve an id found in the first prompt into a
   human title by running a command you nominate. See below.
+- `parentSources` — **disabled by default.** Ask the tool that runs your sessions which
+  session started which. See below.
 
 ### Automatic grouping and titles
 
@@ -190,11 +192,35 @@ turn it into a title:
 }
 ```
 
-Enabling one means that command runs on your machine and may reach the network — it is
-the only thing in this app that can. A missing binary, a timeout, or a non-zero exit is
+Enabling one means that command runs on your machine and may reach the network — only an
+enricher or a parent source can. A missing binary, a timeout, or a non-zero exit is
 a skipped enrichment, never an error. Commands are spawned as argv with no shell, and
 arguments come only from regex captures, never from raw transcript text. Results are
 cached per id.
+
+### Parent sources
+
+Claude Code does not always record which session started another, mostly for sessions
+started through the Agent SDK. If the tool that starts them knows, name a command that
+prints its runs as a JSON array, and which fields to read:
+
+```json
+{
+  "name": "my-runner",
+  "enabled": true,
+  "command": ["~/bin/my-runner", "runs", "--json"],
+  "env": { "MY_RUNNER_HOME": "~/.my-runner" },
+  "where": { "runtime": "claude" },
+  "sessionFrom": "sessionId",
+  "parentFrom": "startedBySession",
+  "timeFrom": "createdAt"
+}
+```
+
+`timeFrom` is needed because several runs can continue one session, and only the earliest
+one started it, so the list must go back to that run. The command runs once a minute. If it fails, the reason is logged once and
+the links it gave before stay. A parent that the transcript names always wins.
+`config.example.json` has an entry for Mecha.
 
 ## Commands
 

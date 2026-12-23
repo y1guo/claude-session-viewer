@@ -38,7 +38,7 @@
   "$comment_enrichers": [
     "Optional, DISABLED by default. An enricher extracts an id from the first prompt and",
     "asks an external command to resolve it into a human title. Enabling one means that",
-    "command runs on your machine and may reach the network; nothing else in this app does.",
+    "command runs on your machine and may reach the network; otherwise only a parent source can.",
     "A missing binary or a timeout simply leaves the title as-is."
   ],
   "enrichers": [
@@ -51,6 +51,27 @@
       "titleFrom": "title",
       "prefixFrom": "identifier",
       "timeoutMs": 5000
+    }
+  ],
+
+  "$comment_parentSources": [
+    "Optional, DISABLED by default. Claude Code does not always record which session started",
+    "another. If the tool that runs your sessions knows, name a command that prints its runs",
+    "as a JSON array, and which fields hold the session, its parent and the run's time.",
+    "The command runs once a minute and may reach the network. A missing or stopped tool",
+    "changes nothing."
+  ],
+  "parentSources": [
+    {
+      "name": "mecha",
+      "enabled": false,
+      "command": ["/Applications/Mecha.app/Contents/Resources/mecha/bin/mecha", "run", "list", "--json"],
+      "env": { "MECHA_HOME": "~/.mecha" },
+      "where": { "runtime": "claude" },
+      "sessionFrom": "sessionId",
+      "parentFrom": "startedBySession",
+      "timeFrom": "createdAt",
+      "timeoutMs": 15000
     }
   ]
 }

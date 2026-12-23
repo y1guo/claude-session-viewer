@@ -289,7 +289,9 @@ CREATE TABLE session (
   first_prompt     TEXT,
   intro_prompt     TEXT,
   -- Recorded links only (design §12); a session with neither has no known origin.
+  -- The parent to show: the one the transcript names, else the one a parent source reported.
   parent_session_id TEXT,
+  transcript_parent_id TEXT,
   coordinator_id   TEXT,
   project_id       TEXT,
   project_name     TEXT,
@@ -644,13 +646,14 @@ rows for files that vanish).
 - Read-only on `~/.claude` and the Claude desktop app's session files (id and title only); opened `O_RDONLY`, DB written elsewhere.
 - **No telemetry, ever.** Session titles and prompt-derived fallbacks are your own
   prompt text and never leave the machine.
-- **Zero outbound network calls in the default configuration.** The only escape hatch is
-  an enricher (§4.4), which is disabled by default and runs a command the user chose and
-  wrote down themselves. Enabling one is informed consent that *that* command may reach
+- **Zero outbound network calls in the default configuration.** The only escape hatches are
+  an enricher (§4.4) and a parent source (§12), which are disabled by default and run a
+  command the user chose and wrote down themselves. Enabling one is informed consent that *that* command may reach
   the network; the viewer itself still opens no sockets outbound. Enricher subprocesses
   get a timeout, their failures are swallowed, and their arguments are built from regex
   captures — never by interpolating raw transcript text into a shell (**no shell: spawn
-  argv directly**).
+  argv directly**). A parent source takes nothing from a
+  transcript.
 - Optional `launchd` plist (in the viewer repo) for keep-alive on login; without it,
   `npm start` on demand is fine — cold index is ~15 s.
 
@@ -1069,19 +1072,27 @@ to a session, and within-session hits become ticks on the timeline (§10.9 S3).
 
 ## 12. Lineage: which session started which *(as built, 2026-12-23)*
 
-Only links that Claude Code recorded are shown. A session with none says its origin is not
+Only links that Claude Code, or the tool that started the session, recorded are shown. A session with none says its origin is not
 recorded. Guessing from folder and time overlap was rejected: parallel sessions in one
 folder are normal here, so a guess would often be wrong and look just like a fact.
 
 | Link | Source in the transcript | Stored as |
 |---|---|---|
-| Session to session | `derived-from` record, `sessions[].id` with `via: "subprocess"` | `parent_session_id` |
+| Session to session | `derived-from` record, `sessions[].id` with `via: "subprocess"` | `transcript_parent_id`, copied to `parent_session_id` |
+| Session to session, when the transcript names none | a parent source: a command from the config that lists a tool's runs | `reported_parent` table, copied to `parent_session_id` |
 | claude.ai project to session | the project named in the recorded system prompt, plus a relay as the first prompt | `project_id`, `project_name`, `coordinator_id` |
 | Session to subagent | `subagents/*.meta.json` (§1.2) | `agent` table |
 
 - A project's coordinator runs in the cloud and leaves no transcript here, so the Map draws
   it as a placeholder with dotted links.
 - Sessions started through the Agent SDK mostly record neither link. On Yi's machine that
-  is about 300 of 366.
+  is about 300 of 366. Claude Code 2.1.357 leaves the `derived-from` line out of many of
+  them even when it is told the parent, so a missing line does not mean there is no parent.
+- **Parent sources** (`parentSources`, off by default) fill that gap, and follow the rules of
+  enrichers (§4.4): no shell, a timeout, and a failure changes nothing. The parent of a session is
+  that of its *earliest* run. Later runs only continue the session, and following them can
+  make a circle. If the earliest run has no parent, neither has the session.
+- `reported_parent` is not dropped by a schema rebuild, because the tool may be stopped or
+  gone by then.
 - `GET /api/lineage` returns the linked sessions in range together with their ancestors, and
   how many sessions had no link.

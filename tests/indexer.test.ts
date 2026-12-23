@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { openDb, recomputeBoilerplate, getBoilerplate, type DB } from "../src/server/db.js";
 import { indexOnce, indexSessions } from "../src/server/indexer.js";
 import { defaultConfig, type Config } from "../src/server/config.js";
+import { applyParents } from "../src/server/parents.js";
 
 let root: string;
 let db: DB;
@@ -56,6 +57,24 @@ afterEach(() => {
 const projectDir = () => join(root, "projects", "-srv-demo-repo");
 
 describe("indexOnce", () => {
+  it("prefers the parent the transcript names, even when it is read after a reported one", () => {
+    const file = join(projectDir(), "child.jsonl");
+    const parent = (): unknown => db.prepare("SELECT parent_session_id FROM session").pluck().get();
+    const derivedFrom = (id: string): string => line({ type: "derived-from", sessionId: "child", sessions: [{ id, via: "subprocess" }] });
+    writeFileSync(file, line(userTurn("child", "2026-09-01T10:00:00.000Z", "hello", "sdk")));
+    indexOnce(db, defaultConfig);
+    db.exec("INSERT INTO reported_parent VALUES ('child', 'reported')");
+    applyParents(db);
+    expect(parent()).toBe("reported");
+
+    for (const id of ["recorded", "resumed-by"]) {
+      appendFileSync(file, derivedFrom(id));
+      indexOnce(db, defaultConfig);
+      applyParents(db);
+      expect(parent()).toBe("recorded");
+    }
+  });
+
   it("indexes a session and its subagents, keeping own and rollup totals distinct", () => {
     const sessionId = "sess-1";
     writeFileSync(

@@ -9,6 +9,7 @@ import { syncDesktopTitles } from "./desktop.js";
 import { enrichTitles } from "./enrich.js";
 import { indexOnce, indexSessions } from "./indexer.js";
 import { readLiveSessions } from "./live.js";
+import { applyParents, fetchParents } from "./parents.js";
 import { dbPath } from "./paths.js";
 import { createRoutes } from "./routes.js";
 
@@ -16,12 +17,14 @@ import { createRoutes } from "./routes.js";
 const LIVE_POLL_MS = 2_000;
 const FULL_SWEEP_MS = 30_000;
 const ENRICH_MS = 120_000;
+const PARENTS_MS = 60_000;
 
 const cfg = loadConfig();
 const db = openDb(dbPath());
 
 const first = indexOnce(db, cfg);
 syncDesktopTitles(db);
+applyParents(db);
 console.log(`indexed ${first.scanned} transcripts (${first.parsed} parsed, ${first.removed} pruned) in ${first.ms}ms`);
 
 // Title enrichment is opt-in and best-effort; failures are never fatal.
@@ -58,6 +61,23 @@ function broadcast(event: string, data: unknown): void {
 runEnrichment();
 setInterval(runEnrichment, ENRICH_MS).unref();
 
+let askingParents = false;
+function runParents(): void {
+  if (askingParents) return;
+  askingParents = true;
+  fetchParents(db, loadConfig())
+    .then(() => {
+      const linked = applyParents(db);
+      if (linked > 0) broadcast("reindexed", { scope: "parents", updated: linked });
+    })
+    .catch((err: unknown) => console.error("reading parents failed:", err))
+    .finally(() => {
+      askingParents = false;
+    });
+}
+runParents();
+setInterval(runParents, PARENTS_MS).unref();
+
 // A session that opens, closes or goes idle need not write to its transcript.
 let liveSignature = "";
 setInterval(() => {
@@ -77,7 +97,8 @@ setInterval(() => {
   try {
     const r = indexOnce(db, loadConfig());
     const retitled = syncDesktopTitles(db);
-    if (r.parsed > 0 || r.removed > 0 || retitled > 0) {
+    const linked = applyParents(db);
+    if (r.parsed > 0 || r.removed > 0 || retitled > 0 || linked > 0) {
       broadcast("reindexed", { scope: "full", parsed: r.parsed, removed: r.removed, ms: r.ms });
     }
   } catch (err) {

@@ -159,7 +159,8 @@ function applyTargets(
       custom_title = COALESCE(?, custom_title),
       first_prompt = COALESCE(first_prompt, ?),
       intro_prompt = COALESCE(intro_prompt, ?),
-      parent_session_id = COALESCE(parent_session_id, ?),
+      transcript_parent_id = COALESCE(transcript_parent_id, ?),
+      parent_session_id = COALESCE(transcript_parent_id, ?, parent_session_id),
       coordinator_id = COALESCE(coordinator_id, ?),
       project_id = COALESCE(?, project_id),
       project_name = COALESCE(?, project_name),
@@ -220,7 +221,7 @@ function applyTargets(
         updateSession.run(
           t.path, delta.cwd, delta.gitBranch, delta.ccVersion, delta.entrypoint,
           delta.aiTitle, delta.customTitle, delta.firstPrompt, delta.introPrompt,
-          delta.parentSessionId, delta.coordinatorId, delta.project?.id ?? null, delta.project?.name ?? null,
+          delta.parentSessionId, delta.parentSessionId, delta.coordinatorId, delta.project?.id ?? null, delta.project?.name ?? null,
           delta.prLink?.repository ?? null, delta.prLink?.number ?? null,
           delta.userTurns, Math.round(delta.activeSecondsDelta),
           // Bounds come from EVERY record, not just the assistant ones: a session whose

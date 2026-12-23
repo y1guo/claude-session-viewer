@@ -23,12 +23,29 @@ export interface EnricherConfig {
   when?: { cwdMatches?: string };
   /** Regex over the first user prompt; named captures fill `command` placeholders. */
   extract: string;
-  /** argv, NOT a shell string. Placeholders `{name}` come from `extract` captures. */
+  /** argv, NOT a shell string. A leading `~/` is the home folder. Placeholders `{name}` come from `extract` captures. */
   command: string[];
   /** Dotted path into the command's JSON stdout, e.g. "title" or "issue.title". */
   titleFrom: string;
   /** Optional field used as a prefix, e.g. "identifier" -> "YIG-1965 · <title>". */
   prefixFrom?: string;
+  timeoutMs?: number;
+}
+
+/** A command that knows which session started which, for links Claude Code did not record. */
+export interface ParentSourceConfig {
+  name: string;
+  enabled: boolean;
+  /** argv, NOT a shell string, printing a JSON array of runs. A leading `~/` is the home folder. */
+  command: string[];
+  /** Added to the command's environment. A leading `~/` is the home folder. */
+  env?: Record<string, string>;
+  /** Only runs with these values count, by dotted path, e.g. { "runtime": "claude" }. */
+  where?: Record<string, string>;
+  /** Dotted paths into each run: its session, the session that caused it, and when it was made. */
+  sessionFrom: string;
+  parentFrom: string;
+  timeFrom: string;
   timeoutMs?: number;
 }
 
@@ -41,6 +58,7 @@ export interface Config {
   groups: GroupRule[];
   titleExtractors: TitleExtractor[];
   enrichers: EnricherConfig[];
+  parentSources: ParentSourceConfig[];
   /** Override or extend the built-in price table (USD per million tokens). */
   modelPricing?: Record<string, ModelPrice>;
   /** Hide cost entirely — useful on a subscription, where list prices mean little. */
@@ -76,6 +94,7 @@ export const defaultConfig: Config = {
   groups: [],
   titleExtractors: [],
   enrichers: [],
+  parentSources: [],
   showCost: true,
 };
 

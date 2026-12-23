@@ -8,7 +8,7 @@ import { costOf } from "./pricing.js";
 export type DB = Database.Database;
 
 /** Bumping this drops and rebuilds the index — a full rebuild costs ~15s, so migrations aren't worth writing. */
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 const SCHEMA = `
 CREATE TABLE file (
@@ -78,7 +78,9 @@ CREATE TABLE session (
   first_prompt     TEXT,
   intro_prompt     TEXT,
   -- Recorded links only (design §12); a session with neither has no known origin.
+  -- The parent to show: the one the transcript names, else the one a parent source reported.
   parent_session_id TEXT,
+  transcript_parent_id TEXT,
   coordinator_id   TEXT,
   project_id       TEXT,
   project_name     TEXT,
@@ -158,6 +160,8 @@ export function openDb(path: string): DB {
     db.exec(SCHEMA);
     db.pragma(`user_version = ${SCHEMA_VERSION}`);
   }
+  // What parent sources reported. It outlives a rebuild, since a source may be gone by then.
+  db.exec("CREATE TABLE IF NOT EXISTS reported_parent (session_id TEXT PRIMARY KEY, parent_id TEXT)");
   return db;
 }
 
