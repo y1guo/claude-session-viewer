@@ -34,13 +34,13 @@ export function modelName(id: string | null): string {
   return m ? `${m[1]![0]!.toUpperCase()}${m[1]!.slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : (id ?? "Unknown model");
 }
 
-export const LAYER: { key: LayerKey; name: string }[] = [
-  { key: "sys", name: "Claude Code’s instructions" },
-  { key: "tools", name: "Tool definitions" },
-  { key: "rules", name: "Rules, skills and reminders" },
-  { key: "you", name: "Your messages" },
-  { key: "claude", name: "Claude’s own output" },
-  { key: "res", name: "Tool results" },
+export const LAYER: { key: LayerKey; name: string; what: string }[] = [
+  { key: "sys", name: "Claude Code’s instructions", what: "The text that Claude Code puts before every conversation." },
+  { key: "tools", name: "Tool definitions", what: "The description of each tool Claude may use, also those of MCP servers." },
+  { key: "rules", name: "Rules, skills and reminders", what: "CLAUDE.md files, skills, and what Claude Code adds by itself along the way." },
+  { key: "you", name: "Your messages", what: "What you sent, with images. Also what a program sent in your place, such as the report of a background task." },
+  { key: "claude", name: "Claude’s own output", what: "Its earlier replies, thinking and tool calls, sent back to it, and the summary after a compaction." },
+  { key: "res", name: "Tool results", what: "What the tools returned: files, command output, web pages." },
 ];
 
 export const CAUSE: Record<CauseKey, { name: string; what: string }> = {

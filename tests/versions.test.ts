@@ -9,6 +9,7 @@ describe("switching versions", () => {
     expect(classicUrl("/next/session/a1/records?agent=b2&line=4")).toBe("/?session=a1");
     expect(classicUrl("/next/sessions?project=my+shop&q=basket&order=cost")).toBe("/?range=All&folder=my+shop&q=basket");
     expect(classicUrl("/next/setup")).toBe("/insights");
+    expect(classicUrl("/next/settings")).toBe("/");
   });
 
   it("comes back to where it started", () => {

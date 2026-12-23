@@ -1151,9 +1151,9 @@ material, since the summary is new), another model, another setup, a pause over 
 pause over five minutes, other. A forked transcript repeats its parent's calls; the first
 index decides whose they are, so both versions show the same totals.
 
-The lists of `/next` show, per session, agents included unless noted: cost and the agents'
-part of it; rebuilding and its part of the cost; compactions of the session itself, with its
-peak context; and active time (§5) with the time from first to last activity. On 465 sessions
+The lists of `/next` show, per session, agents included unless noted: cost and what
+the session cost without its agents; rebuilding and its part of the cost; compactions of the session itself, with its
+peak context; and active time (§5, of the session itself) with the time from first to last activity. On 465 sessions
 (2026-12-23) two obvious candidates said almost nothing about the 18 with over 100 calls. The
 peak context of 16 of them lay in one of two narrow bands, 207k to 219k or 265k to 268k, where
 auto-compaction stops it, and their cache hit rate was 90 to 97%, also for the one that lost the
@@ -1184,3 +1184,12 @@ up to the next compaction or the end of the range that is shown.
 Measured on 1,112 transcripts and 2.5 GB: first read 10 s, `deep.db` 39 MB, replay 1–4 ms,
 one call's context 1–8 ms, spend under 200 ms, a full-text search 5 ms to the first hit and
 about 1 s to the end.
+
+### 13.5 Words, settings and the sidebar
+
+- The metrics are defined once, in `src/next/glossary.ts` (layers, causes and states beside
+  their colors), for the tooltips, the Source panels and `/next/guide`.
+- `Tip.tsx` is the one tooltip, for any element with `data-tip`. Do not use `title`.
+- Nothing that answers the pointer has a transition: a highlight that eases in reads as lag.
+  Transitions are for state that changes by a press.
+- Settings live in `localStorage`. "Viewed recently" does too (`next.opened`, ids only).

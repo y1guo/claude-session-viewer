@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LinesResponse, ReplayResponse } from "../../shared/deep.js";
-import type { SessionDetailResponse } from "../../shared/types.js";
-import { Choice } from "../Choice.js";
 import { useApi, useApp } from "../data.js";
 import { bytes, clock, exact, moment, plural } from "../format.js";
 import { useSearch } from "../Palette.js";
 import { RawLine } from "../Raw.js";
-import { go, sessionUrl, setParams, useKept, useRoute } from "../route.js";
+import { setParams, useKept, useRoute } from "../route.js";
 import { Empty, Fact, Loading, Problem, replayPath } from "../ui.js";
 import { SessionHead } from "./Replay.js";
 
@@ -16,22 +14,13 @@ const ROW = 40;
 export function Records({ id, params }: { id: string; params: URLSearchParams }): JSX.Element {
   const agent = params.get("agent");
   const replay = useApi<ReplayResponse>(replayPath(id, agent), true);
-  const detail = useApi<SessionDetailResponse>(`sessions/${id}`, true).data;
   const file = replay.data?.file;
   const lines = useApi<LinesResponse>(file ? `next/lines/${file.id}` : null, true);
-  const names = useMemo(() => new Map(detail?.agents.map((a) => [a.agentId, a.description ?? a.agentType ?? a.agentId])), [detail]);
-  const files = replay.data?.files ?? [];
   return (
     <>
-      <SessionHead id={id} agent={agent} records aside={file && <><Fact name="Lines">{exact(file.lines)}</Fact><Fact name="Size">{bytes(file.size)}</Fact></>} />
+      <SessionHead id={id} agent={agent} records aside={file && <><Fact name="Lines" tip="Every line of this transcript, which Claude Code writes as it goes.">{exact(file.lines)}</Fact><Fact name="Size" tip="The size of the transcript on this disk.">{bytes(file.size)}</Fact></>} />
       {file && (
         <div className="filebar">
-          {files.length > 1 && (
-            <Choice
-              label="Transcript" value={agent ?? ""} onChange={(a) => go(sessionUrl(id, { agent: a }, "/records"))}
-              options={[{ value: "", name: "The session itself" }, ...files.filter((f) => f.agentId).map((f) => ({ value: f.agentId!, name: names.get(f.agentId!) ?? f.agentId!, note: "Agent" }))]}
-            />
-          )}
           <code>{file.path}</code>
         </div>
       )}
@@ -161,7 +150,7 @@ function Lines({ data, fresh, asked }: { data: LinesResponse; fresh: boolean; as
                   <span className="num mute">{n + 1}</span>
                   <span className="kind">{data.kinds[data.kind[i]!]}</span>
                   <span className="sum">{hit ? <>{hit.before}<mark>{hit.match}</mark>{hit.after}</> : (text[n] ?? "")}</span>
-                  <span className="num mute when" title={data.ts[i] ? moment(data.ts[i]!) : "This line has no time"}>{data.ts[i] ? clock(data.ts[i]!) : ""}</span>
+                  <span className="num mute when" data-tip={data.ts[i] ? moment(data.ts[i]!) : "This line has no time"}>{data.ts[i] ? clock(data.ts[i]!) : ""}</span>
                 </div>
               );
             })}

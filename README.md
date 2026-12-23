@@ -113,7 +113,8 @@ new; refresh by hand, or pick every 5s, 15s, 30s or 1m.
 ### The new version, at /next
 
 The same server also serves a new interface at `http://127.0.0.1:7788/next`. The views above
-stay where they are, and **Classic / New** at the top left switches between the two.
+stay where they are. **Classic**, at the bottom left, and **New** in the classic version switch
+between the two.
 
 - **Now**: what is running, what waits for you, and what closed in the last hours.
 - **Sessions**: every session drawn as the shape of its context over time, all on one scale: a
@@ -121,17 +122,21 @@ stay where they are, and **Classic / New** at the top left switches between the 
   to it, its cost, what was paid again for a lost cache, its compactions and its active time.
 - **Replay** (open a session): move through its calls and see what Claude was sent in each
   one, split into Claude Code's instructions, tool definitions, rules, your messages,
-  Claude's own output and tool results. Press any part to open the record it came from.
+  Claude's own output and tool results. Press any part to open the record it came from. The
+  list under the title holds the session and each of its agents, with what each one cost.
 - **Records**: every line of the transcript as it was written, by kind, with search.
 - **Map**: which session started which.
 - **Spend**: what the money went to: carrying the conversation, new material, writing, and
   rebuilding a cache that was lost.
-- **Setup**: which tools, skills and instructions ride along in every call, and which of
+- **Overhead**: which tools, skills and instructions ride along in every call, and which of
   them were ever used.
 
 `⌘K` searches the full text of all transcripts. Each page has a **Source** that says
-which of its numbers were recorded, calculated or estimated, and **Interpretations** switches off
-everything that is a reading of the data rather than the data. Claude Code records the full
+which of its numbers were recorded, calculated or estimated. Point at a number or a heading for
+what it means; **Guide** explains all of them on one page. **Settings** holds the theme,
+automatic refresh, and **Interpretations**, which switches off everything that is a reading of
+the data rather than the data. The sidebar lists the sessions that are open and those you viewed
+last in this browser. Claude Code records the full
 requests since 2.1.300; for older sessions, the split of the context is an estimate and the
 page says so.
 

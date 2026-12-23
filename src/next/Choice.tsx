@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { place, type Place } from "./place.js";
 
 export interface Option { value: string; name: string; note?: string }
-interface Open extends Place { options: Option[]; left: number; width: number; row: number; over: number }
+interface Open extends Place { options: Option[]; side: CSSProperties; width: number; row: number; over: number }
 
 const CLOSING = 120;
 
@@ -13,7 +13,7 @@ const CLOSING = 120;
  * button and the keys are those of a select: arrows, Home, End, Enter, Space, Escape, and typing
  * the start of a name.
  */
-export function Choice({ label, value, options: latest, onChange, small }: { label: string; value: string; options: Option[]; onChange: (value: string) => void; small?: boolean }): JSX.Element {
+export function Choice({ label, value, options: latest, onChange }: { label: string; value: string; options: Option[]; onChange: (value: string) => void }): JSX.Element {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -31,7 +31,12 @@ export function Choice({ label, value, options: latest, onChange, small }: { lab
     const p = place(r, chosen, options.length, window.innerHeight);
     // Safari gives a pressed button no focus, and the keys are read there.
     button.current!.focus({ preventScroll: true });
-    setOpen({ ...p, options, left: r.left, width: r.width, row: r.height, over: r.top - p.top });
+    // From the left edge of the button, unless a narrow window has more room the other way.
+    const screen = document.documentElement.clientWidth;
+    const side: CSSProperties = screen - r.left >= 440 || r.left <= screen - r.right
+      ? { left: r.left - 4, maxWidth: Math.min(440, screen - r.left - 4) }
+      : { right: window.innerWidth - r.right - 4, maxWidth: Math.min(440, r.right - 4) };
+    setOpen({ ...p, options, side, width: r.width, row: r.height, over: Math.max(0, Math.min(p.height - r.height, r.top - p.top)) });
     setClosing(false);
     setActive(at);
   };
@@ -91,7 +96,7 @@ export function Choice({ label, value, options: latest, onChange, small }: { lab
   return (
     <>
       <button
-        ref={button} type="button" className={`choice ${small ? "small" : ""}`} role="combobox" aria-haspopup="listbox" aria-label={label}
+        ref={button} type="button" className="choice" role="combobox" aria-haspopup="listbox" aria-label={label}
         aria-expanded={shown} aria-controls={shown ? id : undefined} aria-activedescendant={shown ? `${id}-${active}` : undefined}
         onClick={() => (shown ? close() : show())} onKeyDown={onKeyDown}
       >
@@ -105,19 +110,16 @@ export function Choice({ label, value, options: latest, onChange, small }: { lab
       {open && createPortal(
         <div className={`choosing ${closing ? "closing" : ""}`} onMouseDown={(e) => e.preventDefault()} onClick={(e) => e.target === e.currentTarget && close()}>
           <div
-            ref={list} id={id} role="listbox" aria-label={label} className={`options ${small ? "small" : ""}`}
-            style={{ top: open.top, height: open.height, left: open.left - 4, minWidth: open.width + 8, maxWidth: `min(440px, calc(100vw - ${open.left + 4}px))`, "--row": `${open.row}px`, "--above": `${open.over}px`, "--below": `${open.height - open.over - open.row}px` } as CSSProperties}
+            ref={list} id={id} role="listbox" aria-label={label} className="options"
+            style={{ top: open.top, height: open.height, ...open.side, minWidth: open.width + 8, "--row": `${open.row}px`, "--above": `${open.over}px`, "--below": `${open.height - open.over - open.row}px` } as CSSProperties}
           >
-            <div className="rows">
-              <span className="here" style={{ transform: `translateY(${active * open.row}px)` }} />
-              {options.map((o, i) => (
-                <div key={o.value} id={`${id}-${i}`} role="option" aria-selected={i === chosen} className={i === active ? "on" : ""} onPointerMove={() => i !== active && setActive(i)} onClick={() => choose(i)}>
-                  <span>{o.name}</span>
-                  {o.note && <small>{o.note}</small>}
-                  <svg viewBox="0 0 16 16" aria-hidden="true">{i === chosen && <path d="m3.5 8.4 3 3 6-6.6" />}</svg>
-                </div>
-              ))}
-            </div>
+            {options.map((o, i) => (
+              <div key={o.value} id={`${id}-${i}`} role="option" aria-selected={i === chosen} className={i === active ? "on" : ""} onPointerMove={() => i !== active && setActive(i)} onClick={() => choose(i)}>
+                <span>{o.name}</span>
+                {o.note && <small>{o.note}</small>}
+                <svg viewBox="0 0 16 16" aria-hidden="true">{i === chosen && <path d="m3.5 8.4 3 3 6-6.6" />}</svg>
+              </div>
+            ))}
           </div>
         </div>,
         document.body,

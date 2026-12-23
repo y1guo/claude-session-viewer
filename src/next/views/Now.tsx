@@ -2,10 +2,11 @@ import { useMemo } from "react";
 import type { Lane, LanesResponse, MetricsResponse } from "../../shared/deep.js";
 import type { SessionRow } from "../../shared/types.js";
 import { useApi, useApp, type Source } from "../data.js";
+import { TERMS } from "../glossary.js";
 import { clock, relative, toolName, usd } from "../format.js";
 import { metricFigures, MetricHeads, Metrics } from "../Metrics.js";
 import { setParams, useRoute } from "../route.js";
-import { Empty, Fact, Head, HEIGHTS, LaneShape, Loading, Problem, Say, scaleText, Segments, sessionLink, SourceButton, State } from "../ui.js";
+import { Empty, Fact, Head, LaneShape, Loading, Problem, Say, scaleText, Segments, sessionLink, SourceButton, State } from "../ui.js";
 
 const WORDS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine"];
 const count = (n: number): string => WORDS[n] ?? String(n);
@@ -23,7 +24,7 @@ const source = (showCost: boolean, plain: boolean): Source => ({
   title: "What is open, and what it is doing",
   figures: [
     { tag: "Recorded", name: "Working, or your turn", how: "Claude Code writes a small file for each session that is open, with its state. A session waiting for a permission counts as working: Claude Code does not record the question." },
-    HEIGHTS,
+    TERMS.heights,
     { tag: "Estimated", name: "Colors", how: "Each total divided between tool results, the conversation, and the setup, by length." },
     { tag: "Recorded", name: "What it is doing", how: "The last tool call or the last words in the transcript." },
     ...metricFigures(showCost, plain),
@@ -58,8 +59,8 @@ export function Now(): JSX.Element {
       <Head
         title={<Say plain="Open sessions">{headline(busy, idle, open.length)}</Say>}
         aside={<>
-          {showCost && spent !== undefined && <Fact name="Spent today" title="At API list prices">{usd(spent)}</Fact>}
-          <Fact name="Active today">{today.length}</Fact>
+          {showCost && spent !== undefined && <Fact name="Spent today" tip="Every call since midnight, at API list prices.">{usd(spent)}</Fact>}
+          <Fact name="Active today" tip="Sessions in which something happened since midnight.">{today.length}</Fact>
           <SourceButton source={() => source(showCost, plain)} />
         </>}
       >
