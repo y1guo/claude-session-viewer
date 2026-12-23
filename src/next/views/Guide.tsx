@@ -78,7 +78,7 @@ export function Guide(): JSX.Element {
         </section>
         <section>
           <h2>Keys</h2>
-          <Defs of={[[<kbd>⌘K</kbd>, "Find a session, a page, or words from any conversation. Ctrl K works too."], [<kbd>← →</kbd>, "In a replay, one call back or forward. With Shift, ten."], [<kbd>Space</kbd>, "In a replay, play or stop."]]} />
+          <Defs of={[[<kbd>⌘K</kbd>, "Find a session, a page, or words from any conversation. Ctrl K works too."], [<kbd>← →</kbd>, "In a replay, one call back or forward. With Shift, ten."], [<kbd>Space</kbd>, "In a replay, play or stop."], [<kbd>+ − 0</kbd>, "On the Map, zoom in, zoom out, and back to 100%."], [<kbd>1 2 Home</kbd>, "On the Map, show everything, center what is selected, and go back to the start. The arrows move."], [<kbd>Enter</kbd>, "On the Map, select a session, and once more to open it. Esc clears the selection."]]} />
         </section>
       </div>
     </>

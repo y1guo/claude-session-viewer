@@ -1205,3 +1205,17 @@ about 1 s to the end.
 - `--round` scales the radii and `--aside` is the width of the sidebar.
 - Fonts are bundled in `src/next/fonts/` or already on the computer; nothing comes from the
   internet. Roboto Flex loads only where Material is shown.
+
+### 13.7 The Map as a canvas
+
+- `camera.ts` is the arithmetic of moving and zooming, `Canvas.tsx` the input, the controls
+  and the minimap, `layout.ts` the arrangement, `MapView.tsx` what is drawn. The camera lives
+  outside React: a movement changes one transform, and the map is not rendered again.
+- What is looked at never moves on its own. When a refresh or a list of agents arranges the
+  map anew, the selected session, or the one nearest the middle when that is out of sight,
+  stays where it is on the screen. The others may move around it.
+- Families are set in rows in the order of their starts, the newest first. Activity and cost
+  would be the more telling orders, but both change with every refresh. More than six
+  childless sessions of one parent stand in a grid with one line to it. Nothing is folded away.
+- A press selects, and a double press opens, so that a press while moving loses nothing. The
+  selection is in the address, and the place of the camera is kept for the way back.

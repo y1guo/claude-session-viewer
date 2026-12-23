@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { LineageSession } from "../src/shared/types.js";
+import type { LineageAgent, LineageSession } from "../src/shared/types.js";
+import { fit, hold, zoomAt, type Camera } from "../src/next/camera.js";
 import { layout } from "../src/next/layout.js";
 import { place } from "../src/next/place.js";
 
@@ -17,17 +18,18 @@ describe("the map", () => {
     expect(edges).toHaveLength(2);
   });
 
-  it("folds many children into one node that says how many, and opens them again", () => {
-    const rows = [row("p"), ...Array.from({ length: 10 }, (_, i) => row(`c${i}`, { parentId: "p" }))];
-    const folded = layout(rows);
-    const more = folded.nodes.find((n) => n.fold)!;
-    expect(folded.nodes.filter((n) => n.session).length - 1 + more.fold!.count).toBe(10);
-    expect(layout(rows, new Set(["p"])).nodes.filter((n) => n.session)).toHaveLength(11);
+  it("puts many childless sessions into a grid with one line to it, and folds none away", () => {
+    const rows = [row("p"), ...Array.from({ length: 10 }, (_, i) => row(`c${i}`, { parentId: "p" })), row("g", { parentId: "c8" })];
+    const { nodes, groups, edges } = layout(rows);
+    expect(nodes).toHaveLength(12);
+    expect(groups).toMatchObject([{ of: "p" }]);
+    expect(edges.map((e) => e.to.key).sort()).toEqual(["c8", "g", "p+"]);
   });
 
-  it("never folds away a session that started others", () => {
-    const rows = [row("p"), ...Array.from({ length: 9 }, (_, i) => row(`c${i}`, { parentId: "p" })), row("g", { parentId: "c8" })];
-    expect(keys(layout(rows))).toEqual(expect.arrayContaining(["c8", "g"]));
+  it("keeps the order when sessions go on working or cost more", () => {
+    const rows = ["a", "b", "c"].map((id, i) => row(id, { startedAt: i, lastActivityAt: 10 }));
+    const after = rows.map((r, i) => ({ ...r, lastActivityAt: 20 - i, rollup: { ...r.rollup, costUsd: 9 - i } }));
+    expect(layout(after).nodes.map((n) => [n.key, n.x, n.y])).toEqual(layout(rows).nodes.map((n) => [n.key, n.x, n.y]));
   });
 
   it("shows every session once, also when parents are missing or go round in a circle", () => {
@@ -35,10 +37,45 @@ describe("the map", () => {
     expect(keys(layout(rows)).sort()).toEqual(["a", "b", "orphan", "project", "t"]);
   });
 
-  it("gives no two nodes the same place", () => {
-    const rows = [row("p"), row("a", { parentId: "p" }), row("a1", { parentId: "a" }), row("a2", { parentId: "a" }), row("b", { parentId: "p" }), row("q")];
-    const places = layout(rows).nodes.map((n) => `${n.x},${n.y}`);
-    expect(new Set(places).size).toBe(places.length);
+  it("lets no two nodes overlap, also when agents are listed by name", () => {
+    const agents = Array.from({ length: 40 }, (_, i) => ({ agentId: `x${i}` })) as LineageAgent[];
+    const rows = [row("p", { agents }), row("a", { parentId: "p" }), row("a1", { parentId: "a", agents }), ...Array.from({ length: 9 }, (_, i) => row(`c${i}`, { parentId: "p", agents: agents.slice(i * 4) })), row("q"), row("r", { agents })];
+    for (const named of [[], ["p", "c2", "a1"]]) {
+      const { nodes } = layout(rows, new Set(named));
+      const hits = nodes.flatMap((a, i) => nodes.slice(0, i).filter((b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h));
+      expect(hits).toEqual([]);
+    }
+  });
+});
+
+describe("the camera of the map", () => {
+  const view = { w: 1000, h: 600 };
+  const on = (c: Camera, x: number, y: number): number[] => [x * c.z + c.x, y * c.z + c.y];
+
+  it("zooms around the pointer, also at the limits", () => {
+    for (const z of [0.001, 0.4, 100]) {
+      const from = { x: -120, y: 60, z: 0.8 };
+      const to = zoomAt(from, 300, 200, z);
+      const under = [(300 - from.x) / from.z, (200 - from.y) / from.z] as const;
+      expect(on(to, ...under)[0]).toBeCloseTo(300);
+      expect(on(to, ...under)[1]).toBeCloseTo(200);
+    }
+  });
+
+  it("fits a large map into the view and does not blow up a small one", () => {
+    const c = fit({ x: 0, y: 0, w: 5000, h: 2000 }, view, 20);
+    expect([...on(c, 0, 0), ...on(c, 5000, 2000)].every((v, i) => v >= 19 && v <= (i % 2 ? 581 : 981))).toBe(true);
+    expect(fit({ x: 0, y: 0, w: 100, h: 50 }, view, 20).z).toBe(1);
+  });
+
+  it("cannot lose the map", () => {
+    for (const far of [-1e6, 1e6]) {
+      const c = hold({ x: far, y: far, z: 0.5 }, { w: 3000, h: 2000 }, view);
+      expect(c.x).toBeLessThan(view.w);
+      expect(c.x + 1500).toBeGreaterThan(0);
+      expect(c.y).toBeLessThan(view.h);
+      expect(c.y + 1000).toBeGreaterThan(0);
+    }
   });
 });
 
