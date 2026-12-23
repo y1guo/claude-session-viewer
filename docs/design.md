@@ -99,7 +99,8 @@ Gives us for free: **busy / idle status**, human-readable session name, entrypoi
 (`cli` vs `sdk-cli`), and CC version. Caveats found in practice:
 - Files can go stale after a crash. Validate with `kill(pid, 0)` **and** match
   `procStart` against the OS process start time — a recycled PID would otherwise
-  show a dead session as live. (`procStart` exists precisely for this.)
+  show a dead session as live. (`procStart` exists precisely for this.) It has no zone:
+  older versions wrote local time and 2.1.355 writes UTC, so either reading must match.
 - `sdk-cli` entries omit `status`/`updatedAt` (the multica workdir session did).
   Those get `running` (pid alive) rather than busy/idle.
 
@@ -282,7 +283,14 @@ CREATE TABLE session (
   cc_version       TEXT,
   entrypoint       TEXT,
   ai_title         TEXT,
+  custom_title     TEXT,
   first_prompt     TEXT,
+  intro_prompt     TEXT,
+  -- Recorded links only (design §12); a session with neither has no known origin.
+  parent_session_id TEXT,
+  coordinator_id   TEXT,
+  project_id       TEXT,
+  project_name     TEXT,
   pr_repository    TEXT,
   pr_number        INTEGER,
   enriched_title   TEXT,
@@ -294,6 +302,11 @@ CREATE TABLE session (
   active_seconds   INTEGER NOT NULL DEFAULT 0,
   api_calls        INTEGER NOT NULL DEFAULT 0,
   peak_context     INTEGER NOT NULL DEFAULT 0,
+  -- The model of the request that hit peak_context. The context % must be measured
+  -- against THAT model's window; the session's model list is unordered, and its first
+  -- entry may have no known window and silently fall back to the default 200k limit,
+  -- reporting a 213k peak as 100% of a 1M window.
+  peak_model       TEXT,
   final_context    INTEGER NOT NULL DEFAULT 0,
   output_tokens    INTEGER NOT NULL DEFAULT 0,
   input_tokens     INTEGER NOT NULL DEFAULT 0,
@@ -445,6 +458,7 @@ Rules the implementation must hold to:
 | `GET /api/sessions/:id` | one session + its agent tree + model / effort / calls / cost per agent + per-request series + API errors |
 | `GET /api/timeline?from&to&group` | bars for the Gantt (sessions + nested agents) |
 | `GET /api/stats?from&to&bucket=hour\|day\|week\|month&group&by=model\|group` | bucketed aggregates |
+| `GET /api/lineage?from&group` | *(as built)* sessions joined by a recorded link, plus a count of those without one (§12) |
 | `GET /api/live` | current `sessions/*.json` ∩ live pids |
 | `GET /api/events` (SSE) | *(as built)* named event `reindexed` with `{scope, parsed, ms}`; the client refetches rather than patching rows |
 
@@ -469,19 +483,23 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
   sessions the split was 5,991 without / 399 `sdk` / 12 `typed`. **Filtering to
   `typed` only would report 0 turns for every `multica` session** — the single easiest
   way to make this tool silently wrong.
-- **Title** — first hit in this ladder. Only rungs 1 and 3 involve config, so the core
+- **Title** — first hit in this ladder. Only rungs 2 and 4 involve config, so the core
   carries no knowledge of any particular workflow (see §1.6, §4.4):
-  1. **Enricher result**, if an enabled enricher matched and resolved one (§4.4). *(as
+  1. The name you gave the session, if any (`custom-title` record).
+  2. **Enricher result**, if an enabled enricher matched and resolved one (§4.4). *(as
      built: an explicitly configured tracker title outranks a generated one.)*
-  2. `ai-title` record, if any (interactive sessions only).
-  3. First `promptSource` prompt, skipping **learned boilerplate** — lines that open many
+  3. `ai-title` record, if any (interactive sessions only).
+  4. First `promptSource` prompt, skipping **learned boilerplate** — lines that open many
      different sessions carry no identity, so they are detected from the corpus itself and
-     skipped (`boilerplate` table). A configured `extract` pattern wins if one matches.
-  4. `pr-link` record → `{prRepository}#{prNumber}`.
-  5. Last meaningful path segment of `cwd` (the task/workdir id).
-  6. Short session ID.
+     skipped (`boilerplate` table). A configured `extract` pattern wins if one matches. A
+     prompt that arrived inside an agent's relay or wake markup is unwrapped first, so the
+     title is the person's own sentence. If this prompt yields nothing, the session's opening
+     message is tried the same way.
+  5. `pr-link` record → `{prRepository}#{prNumber}`.
+  6. Last meaningful path segment of `cwd` (the task/workdir id).
+  7. Short session ID.
 
-  Rungs 1, 4, 5 and 6 work with no configuration at all. A user with no config file gets
+  Every rung but 2 works with no configuration at all. A user with no config file gets
   a sensible title for every session; a user with one gets a better title for the
   families they care about.
 - **API calls** = distinct `message.id`, excluding `<synthetic>` records. Claude Code writes
@@ -534,26 +552,26 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
 
 ## 6. UI
 
-### 6.1 Table (default view)
+### 6.1 Views *(as built, 2026-12-23)*
 
-Columns: status dot · title · project group · cwd/branch · started · last activity ·
-active time · user turns · API calls · peak context (bar + %) · output tokens ·
-models · subagent count (expand). Sortable, multi-filter, sticky header, virtualized.
-Row expands to the subagent tree (`agentType`, description, own tokens, duration).
-Default sort: last activity desc, live sessions pinned to the top.
+Four views on one index, reached from a sidebar that also holds the folder filter:
 
-### 6.0 Three altitudes *(as built, 2026-09-02)*
-
-The views are tiers on the same index, not alternatives:
-
-| Tier | View | Answers |
+| View | Path | Answers |
 |---|---|---|
-| 1 | **Sessions** | "What exactly happened in session X?" — source of truth, finest grain |
-| 2 | **Activity** | "What did my week look like?" — timeline, subagent fan-out |
-| 3 | **Overview** | "How much, how often, trending where?" — KPIs + charts over a range |
+| **Sessions** | `/` | "What is running, and what happened today?" |
+| **Map** | `/map` | "Which session started which?" (§12) |
+| **Timeline** | `/timeline` | "What did my week look like?" |
+| **Insights** | `/insights` | "How much, how often, trending where?" |
 
-Cost is cross-cutting, not its own view: it appears per session, per bucket, per group,
-per model.
+- Sessions is a list grouped by day with open sessions first. Sessions that another one
+  started sit under it, and three or more siblings with the same name fold into one row.
+  Sorting by anything but last activity drops the day groups.
+- Selecting a session anywhere opens the same inspector on the right.
+- `⌘K` or `/` jumps to a session, folder or view.
+- The path, range, folder, filter, sort and open session all live in the URL.
+- Color carries meaning only: open (green), waiting (amber), high context (red), and the
+  chart series. Light and dark follow the system unless the sidebar says otherwise.
+- Cost is cross-cutting, not its own view.
 
 ### 6.2 Live dashboard (separate view)
 
@@ -636,7 +654,7 @@ difference is ~4,230 subagent transcripts. **Done.**
 **M2 — Live dashboard.** *(polling + SSE + the busy/idle dot landed with M1.)* Remaining:
 the standalone `/live` view (§6.2), and filtering/pinning the table by live status.
 
-**M3 — Overview.** *(Done.)* `/api/stats` with hour/day/week/month bucketing, cost
+**M3 — Overview (now Insights).** *(Done.)* `/api/stats` with hour/day/week/month bucketing, cost
 estimation, and the Overview tab: hero cost figure, six stat tiles, context-re-read and
 new-token column charts, day×hour heatmap, peak-context histogram, and by-project /
 by-model breakdowns.
@@ -646,7 +664,7 @@ four-series stack renders three of them as invisible slivers — the token chart
 in two, each with one honest scale, never a second y-axis. And the categorical palette is
 validated with the dataviz validator in both themes rather than eyeballed.
 
-**M4 — Activity.** *(Done.)* The tier-2 view: an SVG Gantt with one swimlane per project
+**M4 — Activity (now Timeline).** *(Done.)* The tier-2 view: an SVG Gantt with one swimlane per project
 group, greedy lane packing (sequential sessions share a lane, concurrent ones stack — the
 parallelism is the point), subagents on a thin rail under their parent at their real
 spawn/finish times, and click-through to the same detail panel the table uses.
@@ -889,14 +907,13 @@ CREATE VIRTUAL TABLE msg_fts USING fts5(
   prompt and reply outside the directory it came from. §7 already binds to 127.0.0.1 with
   no auth and no outbound calls; this raises the stakes on all three, and the state dir
   should be created `0700`.
-- **A schema bump rebuilds everything, and today that silently destroys enrichment.**
+- **A schema bump rebuilds everything, and used to destroy enrichment.** *(Fixed in
+  `SCHEMA_VERSION` 8: `carryEnrichment` / `restoreEnrichment` in `db.ts`.)*
   Observed on 2026-09-15: restarting the service onto `SCHEMA_VERSION = 7` dropped the
   tables, and with them all 2,630 `enriched_title` values, which then refetch from an
   external CLI at 200 per 2 minutes — ~25 minutes of degraded titles. Enriched titles come
-  from a *service*, not from the transcripts, so a transcript-schema change must not
-  discard them. **Fix this before adding a table that forces more rebuilds:** preserve
-  `enriched_title` / `enrich_attempted_at` / `enrich_key` across a rebuild, or move them to
-  a table the rebuild doesn't drop.
+  from a *service*, not from the transcripts, so a transcript-schema change must
+  carry them over.
 - **Ranking is where this feature will be judged**, and it is the part with no obviously
   correct answer. Tune it against real queries on the real corpus, not synthetic ones.
 
@@ -1031,8 +1048,8 @@ to a session, and within-session hits become ticks on the timeline (§10.9 S3).
 
 ### 11.5 Risks
 
-- **580k rows and a new table mean another `SCHEMA_VERSION` bump** — see §10.8. Fix the
-  enrichment-wipe problem *before* this, or every rebuild costs 25 minutes of titles.
+- **580k rows and a new table mean another `SCHEMA_VERSION` bump**, which
+  re-indexes everything once. Enriched titles survive it (§10.8).
 - **Offsets rot if a transcript is ever rewritten** rather than appended. §1 observed only
   appends, but the indexer must verify: if a file's size shrank or its prefix hash changed,
   drop and re-scan its messages rather than trusting stored offsets.
@@ -1040,3 +1057,24 @@ to a session, and within-session hits become ticks on the timeline (§10.9 S3).
   tool result by default.
 - **Proportional splitting within a gap is an approximation.** Label it as such where it
   shows, exactly as cost is labeled an estimate (§9, item 3).
+
+---
+
+## 12. Lineage: which session started which *(as built, 2026-12-23)*
+
+Only links that Claude Code recorded are shown. A session with none says its origin is not
+recorded. Guessing from folder and time overlap was rejected: parallel sessions in one
+folder are normal here, so a guess would often be wrong and look just like a fact.
+
+| Link | Source in the transcript | Stored as |
+|---|---|---|
+| Session to session | `derived-from` record, `sessions[].id` with `via: "subprocess"` | `parent_session_id` |
+| claude.ai project to session | the project named in the recorded system prompt, plus a relay as the first prompt | `project_id`, `project_name`, `coordinator_id` |
+| Session to subagent | `subagents/*.meta.json` (§1.2) | `agent` table |
+
+- A project's coordinator runs in the cloud and leaves no transcript here, so the Map draws
+  it as a placeholder with dotted links.
+- Sessions started through the Agent SDK mostly record neither link. On Yi's machine that
+  is about 300 of 366.
+- `GET /api/lineage` returns the linked sessions in range together with their ancestors, and
+  how many sessions had no link.
