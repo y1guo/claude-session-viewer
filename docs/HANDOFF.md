@@ -88,7 +88,8 @@ identifier is missing. Measured, not guessed:
 - **`gitBranch` is `HEAD`** (detached) — useless as a label.
 - **`promptSource` is `"sdk"`, not `"typed"`.** Across 200 recent sessions: 5,991 user
   records with no `promptSource` (tool results), 399 `sdk`, 12 `typed`. **Counting only
-  `typed` reports 0 turns for every multica session.**
+  `typed` reports 0 turns for every multica session.** Automatic messages can also carry
+  `sdk`; `design.md` §5 says which records are not turns.
 - `cwd` shape is `…/<workspaceId>/<taskId>/workdir`; `<taskId>` is bare hex, `task-<hex>`,
   or `yig-<num>-<hex>`. **One session per task dir** (299/300), so task ↔ session is 1:1.
 - Recoverable identity: `Your assigned issue ID is: <uuid>` in the bootstrap prompt
@@ -169,7 +170,8 @@ Machine-specific paths, but they are the cheapest correctness tests available. R
 if the sessions have since been cleaned up.
 
 The API call counts were measured before `<synthetic>` records were excluded from calls
-(design §5). If a fixture holds any, its expected count drops by that many.
+(design §5). If a fixture holds any, its expected count drops by that many. The same goes
+for the user turns fixture and automatic messages.
 
 | Check | Fixture | Expected |
 |---|---|---|

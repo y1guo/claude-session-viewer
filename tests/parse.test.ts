@@ -96,8 +96,23 @@ describe("parseFile", () => {
       { type: "user", timestamp: "2026-09-01T10:00:02.000Z", promptSource: "typed", message: { content: "again" } },
     ]);
     const delta = parseFile(path, 0, null, 300);
-    expect(delta.userTurns).toBe(2);
+    expect(delta.turnIds).toHaveLength(2);
     expect(delta.firstPrompt).toBe("do the thing");
+  });
+
+  it("does not count automatic messages as user turns", () => {
+    const user = (extra: Record<string, unknown>) => ({ type: "user", timestamp: "2026-09-01T10:00:00.000Z", message: { content: "x" }, ...extra });
+    const path = tmpFile("automatic.jsonl", [
+      user({ promptSource: "sdk", origin: { kind: "task-notification" } }),
+      user({ promptSource: "system", origin: { kind: "task-notification" } }),
+      user({ promptSource: "system", isMeta: true, origin: { kind: "peer" } }),
+      user({ promptSource: "sdk", isMeta: true }),
+      user({ promptSource: "sdk", origin: { kind: "human" }, message: { content: "Fix the header" } }),
+      user({ promptSource: "slash" }),
+    ]);
+    const delta = parseFile(path, 0, null, 300);
+    expect(delta.turnIds).toHaveLength(2);
+    expect(delta.firstPrompt).toBe("Fix the header");
   });
 
   it("resumes from a byte offset without double counting", () => {

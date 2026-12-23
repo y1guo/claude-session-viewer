@@ -185,56 +185,63 @@ function applyTargets(
       session_id = excluded.session_id, agent_id = excluded.agent_id,
       last_ts = COALESCE(excluded.last_ts, file.last_ts)
   `);
+  const insertTurn = db.prepare("INSERT OR IGNORE INTO turn (session_id, uuid) VALUES (?,?)");
   const sessionExists = db.prepare("SELECT 1 FROM session WHERE session_id = ?");
+
+  // Nested, so a savepoint: a file that fails leaves nothing half-counted for the retry.
+  const indexFile = db.transaction((t: Target): void => {
+    const prior = known.get(t.path);
+    let fromOffset = 0;
+    let priorLastTs: number | null = null;
+
+    if (prior) {
+      if (prior.size === t.size && prior.mtime === t.mtime) return; // untouched
+      // Growing with a forward mtime is an append. Anything else — smaller, or a clock
+      // that moved backwards (restore from backup) — means the old bytes are suspect.
+      if (t.size >= prior.size && t.mtime >= prior.mtime) {
+        fromOffset = prior.bytes_parsed;
+        priorLastTs = prior.last_ts;
+      } else {
+        forgetFile(db, t.path);
+        if (!t.agentId && prior.session_id) resetAccumulators(db, prior.session_id);
+      }
+    }
+
+    const delta = parseFile(t.path, fromOffset, priorLastTs, cfg.activeGapSeconds);
+    parsed++;
+
+    const sessionId = delta.sessionId ?? t.sessionId;
+    insertSession.run(sessionId, t.agentId ? "" : t.path);
+
+    if (t.agentId) {
+      upsertAgent(db, t.agentId, sessionId, readAgentMeta(t.path));
+      touchedAgents.add(t.agentId);
+    } else {
+      const newTurns = delta.turnIds.filter((id) => id === null || insertTurn.run(sessionId, id).changes > 0).length;
+      updateSession.run(
+        t.path, delta.cwd, delta.gitBranch, delta.ccVersion, delta.entrypoint,
+        delta.aiTitle, delta.customTitle, delta.firstPrompt, delta.introPrompt,
+        delta.parentSessionId, delta.coordinatorId, delta.project?.id ?? null, delta.project?.name ?? null,
+        delta.prLink?.repository ?? null, delta.prLink?.number ?? null,
+        newTurns, Math.round(delta.activeSecondsDelta),
+        // Bounds come from EVERY record, not just the assistant ones: a session whose
+        // tail is tool results is still active (design §5).
+        delta.firstTs, delta.firstTs, delta.firstTs,
+        delta.lastTs, delta.lastTs, delta.lastTs,
+        sessionId,
+      );
+    }
+
+    insertRequests(db, sessionId, t.agentId, t.path, delta.requests, cfg);
+    insertApiErrors(db, sessionId, t.agentId, t.path, delta.apiErrors);
+    touchedSessions.add(sessionId);
+    upsertFile.run(t.path, t.size, t.mtime, delta.bytesParsed, sessionId, t.agentId, delta.lastTs);
+  });
 
   for (const t of targets) {
     seen.add(t.path);
     try {
-      const prior = known.get(t.path);
-      let fromOffset = 0;
-      let priorLastTs: number | null = null;
-
-      if (prior) {
-        if (prior.size === t.size && prior.mtime === t.mtime) continue; // untouched
-        // Growing with a forward mtime is an append. Anything else — smaller, or a clock
-        // that moved backwards (restore from backup) — means the old bytes are suspect.
-        if (t.size >= prior.size && t.mtime >= prior.mtime) {
-          fromOffset = prior.bytes_parsed;
-          priorLastTs = prior.last_ts;
-        } else {
-          forgetFile(db, t.path);
-          if (!t.agentId && prior.session_id) resetAccumulators(db, prior.session_id);
-        }
-      }
-
-      const delta = parseFile(t.path, fromOffset, priorLastTs, cfg.activeGapSeconds);
-      parsed++;
-
-      const sessionId = delta.sessionId ?? t.sessionId;
-      insertSession.run(sessionId, t.agentId ? "" : t.path);
-
-      if (t.agentId) {
-        upsertAgent(db, t.agentId, sessionId, readAgentMeta(t.path));
-        touchedAgents.add(t.agentId);
-      } else {
-        updateSession.run(
-          t.path, delta.cwd, delta.gitBranch, delta.ccVersion, delta.entrypoint,
-          delta.aiTitle, delta.customTitle, delta.firstPrompt, delta.introPrompt,
-          delta.parentSessionId, delta.coordinatorId, delta.project?.id ?? null, delta.project?.name ?? null,
-          delta.prLink?.repository ?? null, delta.prLink?.number ?? null,
-          delta.userTurns, Math.round(delta.activeSecondsDelta),
-          // Bounds come from EVERY record, not just the assistant ones: a session whose
-          // tail is tool results is still active (design §5).
-          delta.firstTs, delta.firstTs, delta.firstTs,
-          delta.lastTs, delta.lastTs, delta.lastTs,
-          sessionId,
-        );
-      }
-
-      insertRequests(db, sessionId, t.agentId, t.path, delta.requests, cfg);
-      insertApiErrors(db, sessionId, t.agentId, t.path, delta.apiErrors);
-      touchedSessions.add(sessionId);
-      upsertFile.run(t.path, t.size, t.mtime, delta.bytesParsed, sessionId, t.agentId, delta.lastTs);
+      indexFile(t);
     } catch (err) {
       // Transcripts are deleted and rewritten under us constantly. One unreadable file
       // must not roll back the whole pass, which is a single transaction.

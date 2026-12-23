@@ -208,7 +208,7 @@ Transcripts are **append-only**, which is the whole design lever:
   `bytes_parsed` and parse only the tail. Anything else — smaller, or an mtime that moved
   backwards — is a rewrite: forget the file and re-read it whole.
 - **A rewrite must also reset the accumulated columns** (`user_turns`, `active_seconds`,
-  `started_at`, `last_activity_at`). Those are added to per parse rather than recomputed
+  `started_at`, `last_activity_at`) and the session's `turn` rows. Those are added to per parse rather than recomputed
   from the `request` table, so without a reset a re-parse stacks on stale totals.
 - Cold build **~35 s measured** on a 1.4 GB / 6,200-file corpus; incremental sweep
   **~430 ms**, nearly all of it `stat` calls. *(as built — the 10–15 s estimate was low.)*
@@ -261,6 +261,12 @@ CREATE TABLE request (
 CREATE INDEX request_ts ON request(ts);
 CREATE INDEX request_session ON request(session_id, ts);
 CREATE INDEX request_file ON request(source_file);
+
+CREATE TABLE turn (              -- one row per counted prompt, so a replayed one counts once
+  session_id TEXT NOT NULL,
+  uuid       TEXT NOT NULL,
+  PRIMARY KEY (session_id, uuid)
+) WITHOUT ROWID;
 
 -- Errors Claude Code showed in place of a response (session limit, expired auth, 529…).
 -- Not requests: they have no usage and must not count as calls.
@@ -481,9 +487,14 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
   so also:
 - **Active time** = sum of inter-message gaps **≤ 5 min** (configurable). This is the
   number that answers "how long did I actually spend."
-- **User turns** = `user` records with **`promptSource` present** — observed values are
-  `typed` (interactive), `slash`, and **`sdk`** (Multica and other SDK sessions). Records
-  *without* `promptSource` are tool results and must not be counted: across 200 recent
+- **User turns** = prompts a person or program sent: `user` records with `promptSource`
+  `typed` (interactive), `slash`, or **`sdk`** (Multica and other SDK sessions), except
+  automatic messages. A message is automatic when `promptSource` is `system`, `isMeta` is
+  true, or `origin.kind` is `task-notification` (a background task's report, which can
+  carry `sdk`). On 2026-12-23 those were 1,112 of 1,853 records with a `promptSource`;
+  counting them gave one session 213 turns instead of 2. A transcript can replay its own
+  history, so a record `uuid` counts once per session.
+  Records *without* `promptSource` are tool results and must not be counted: across 200 recent
   sessions the split was 5,991 without / 399 `sdk` / 12 `typed`. **Filtering to
   `typed` only would report 0 turns for every `multica` session** — the single easiest
   way to make this tool silently wrong.
@@ -497,7 +508,7 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
      built: an explicitly configured tracker title outranks a generated one.)*
   4. `ai-title` record, if any. Here and in rung 2, the app's stock name "Local session (from
      a project)" does not count as a title.
-  5. First `promptSource` prompt, skipping **learned boilerplate** — lines that open many
+  5. First user-turn prompt (as defined above), skipping **learned boilerplate** — lines that open many
      different sessions carry no identity, so they are detected from the corpus itself and
      skipped (`boilerplate` table). A configured `extract` pattern wins if one matches. A
      prompt that arrived inside an agent's relay or wake markup is unwrapped first, so the

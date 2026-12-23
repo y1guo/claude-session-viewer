@@ -1,7 +1,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDb, recomputeBoilerplate, getBoilerplate, type DB } from "../src/server/db.js";
 import { indexOnce, indexSessions } from "../src/server/indexer.js";
 import { defaultConfig, type Config } from "../src/server/config.js";
@@ -192,6 +192,46 @@ describe("indexOnce", () => {
     };
     expect(row.user_turns).toBe(1);
     expect(row.active_seconds).toBe(0);
+  });
+
+  it("counts a replayed prompt once, also when the replay is appended later", () => {
+    const path = join(projectDir(), "sess-replay.jsonl");
+    const one = line({ ...userTurn("sess-replay", "2026-09-01T10:00:00.000Z", "one"), uuid: "u1" });
+    const two = line({ ...userTurn("sess-replay", "2026-09-01T10:01:00.000Z", "two"), uuid: "u2" });
+    const turns = () => (db.prepare("SELECT user_turns AS n FROM session WHERE session_id='sess-replay'").get() as { n: number }).n;
+    writeFileSync(path, one + one);
+    indexOnce(db, defaultConfig);
+    expect(turns()).toBe(1);
+
+    writeFileSync(path, one + one + one + two);
+    indexOnce(db, defaultConfig);
+    expect(turns()).toBe(2);
+
+    // A rewrite starts over, so the ids seen before must not hide the prompts.
+    writeFileSync(path, one);
+    indexOnce(db, defaultConfig);
+    expect(turns()).toBe(1);
+  });
+
+  it("counts nothing from a file that fails partway, and all of it on the retry", () => {
+    const path = join(projectDir(), "sess-retry.jsonl");
+    writeFileSync(
+      path,
+      line({ ...userTurn("sess-retry", "2026-09-01T10:00:00.000Z", "one"), uuid: "u1" }) +
+        line({ ...userTurn("sess-retry", "2026-09-01T10:00:30.000Z", "two"), uuid: "u2" }),
+    );
+    const read = () => db.prepare("SELECT user_turns, active_seconds FROM session WHERE session_id='sess-retry'").get();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    // The last write for a file, so everything before it has already happened.
+    db.exec("CREATE TRIGGER fail BEFORE INSERT ON file BEGIN SELECT RAISE(ABORT, 'disk'); END");
+    indexOnce(db, defaultConfig);
+    expect(read()).toBeUndefined();
+
+    db.exec("DROP TRIGGER fail");
+    indexOnce(db, defaultConfig);
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
+    expect(read()).toEqual({ user_turns: 2, active_seconds: 30 });
   });
 
   it("treats a backwards mtime as a rewrite, not an append", () => {
