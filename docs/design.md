@@ -1192,7 +1192,11 @@ about 1 s to the end.
 - `Tip.tsx` is the one tooltip, for any element with `data-tip`. Do not use `title`.
 - Nothing that answers the pointer has a transition: a highlight that eases in reads as lag.
   Transitions are for state that changes by a press.
-- Settings live in `localStorage`. "Viewed recently" does too (`next.opened`, ids only).
+- The sidebar is dragged by its edge (`Edge.tsx`), from the normal width of the style up to half
+  the window or what leaves `--page` for the page. Pages fill the window; those of words
+  (`CALM` in `App.tsx`) stay narrow and centered.
+- Settings live in `localStorage`. So do "Viewed recently" (`next.opened`, ids only) and
+  the width of the sidebar (`next.sidebar`).
 
 ### 13.6 Styles
 
@@ -1202,7 +1206,7 @@ about 1 s to the end.
   `@scope ([data-look="x"]) to ([data-look])`, so the live previews in the settings show their
   own style inside a page that has another.
 - A scoped rule wins only at equal specificity: to override a base rule, match its selector.
-- `--round` scales the radii and `--aside` is the width of the sidebar.
+- `--round` scales the radii and `--aside` is the least width of the sidebar.
 - Fonts are bundled in `src/next/fonts/` or already on the computer; nothing comes from the
   internet. Roboto Flex loads only where Material is shown.
 
