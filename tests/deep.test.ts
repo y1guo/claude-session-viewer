@@ -301,6 +301,7 @@ describe("the API", () => {
     expect(await scale()).toEqual({ full: 33_000, from: "largest" });
     writeFileSync(join(root, "claude", "settings.json"), JSON.stringify({ autoCompactWindow: 300_000 }));
     expect(await scale()).toEqual({ full: 267_000, from: "setting" });
+    expect((await get<ReplayResponse>("/api/next/replay/s1")).scale).toEqual({ full: 267_000, from: "setting" });
 
     const t = new Transcript(path("long"), "long");
     let n = 0;

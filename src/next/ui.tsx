@@ -117,6 +117,8 @@ export const replayPath = (id: string, agent: string | null): string => `next/re
 /** How much taller than normal a drawing is. Ordinary sessions all come out at 1. */
 export const tallness = (peak: number, full: number): number => (peak > full * 1.01 ? peak / full : 1);
 export const scaleText = ({ full, from }: Scale): string => (from === "largest" ? `the largest context, ${tokens(full)} tokens` : `${tokens(full)} tokens, where sessions are ${from === "setting" ? "set to be" : "usually"} compacted`);
+/** The same in a few words, for a line in a drawing. */
+export const scaleLine = ({ full, from }: Scale): string => `${from === "largest" ? "Largest context" : from === "setting" ? "Set to compact at" : "Usually compacted at"} ${tokens(full)}`;
 
 const W = 600;
 const H = 46;

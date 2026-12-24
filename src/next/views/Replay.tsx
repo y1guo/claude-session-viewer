@@ -9,7 +9,7 @@ import { dayTime, exact, LAYER, modelName, moment, plural, REBUILD, span, sum, t
 import { Landscape, useWidth } from "../Landscape.js";
 import { go, sessionUrl, setParams, urlOf } from "../route.js";
 import { Ran, RanAs } from "../Ran.js";
-import { CauseStrip, Empty, Fact, linkTo, Loading, pct, Problem, replayPath, SourceButton, State, Swatch } from "../ui.js";
+import { CauseStrip, Empty, Fact, linkTo, Loading, pct, Problem, replayPath, SourceButton, State, Swatch, tallness } from "../ui.js";
 import { Causes, Heavy, shownSpend, spendSource, Tools, unpriced } from "./Spend.js";
 
 
@@ -92,9 +92,11 @@ export function Replay({ id, params }: { id: string; params: URLSearchParams }):
 }
 
 function Scope({ id, agent, data, fresh, asked }: { id: string; agent: string | null; data: ReplayResponse; fresh: boolean; asked: number | null }): JSX.Element {
-  const { calls, tools, events, file } = data;
+  const { calls, tools, events, file, scale } = data;
   const { plain } = useApp();
   const last = calls.length - 1;
+  // The same ceiling as in the lists, so that the space left above is what is really free.
+  const top = useMemo(() => scale.full * tallness(Math.max(...calls.map((c) => c.context)), scale.full), [calls, scale.full]);
   const [at, setAt] = useState(() => Math.max(0, Math.min(last, (asked ?? last + 1) - 1)));
   const [layer, setLayer] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -189,7 +191,7 @@ function Scope({ id, agent, data, fresh, asked }: { id: string; agent: string | 
     <>
       <div className="scope">
         <div>
-          <Landscape calls={calls} tools={tools} events={events} at={at} onAt={seek} layer={layer} limit={call.limit} />
+          <Landscape calls={calls} tools={tools} events={events} at={at} onAt={seek} layer={layer} limit={call.limit} scale={scale} top={top} />
           <div className="transport">
             <button className="btn pri" disabled={!last} onClick={play}>{playing ? "Pause" : "Play"}</button>
             <button className="btn" aria-label="Previous call" data-tip="Previous call, or ←" disabled={at === 0} onClick={() => seek(at - 1)}>‹</button>
@@ -197,7 +199,7 @@ function Scope({ id, agent, data, fresh, asked }: { id: string; agent: string | 
             <button className="btn" data-tip="Go to the next call where what Claude was sent grew or shrank a lot." disabled={next === undefined} onClick={() => next !== undefined && seek(next)}>Next big change</button>
           </div>
         </div>
-        <Core call={call} before={before} top={Math.max(...calls.map((c) => c.context)) * 1.12} layer={layer} onLayer={setLayer} />
+        <Core call={call} before={before} top={top} full={scale.full} layer={layer} onLayer={setLayer} />
       </div>
       <div className="moment">
         <Moment call={call} calls={calls} tools={tools} events={events} file={file.id} plain={plain} />
@@ -209,11 +211,12 @@ function Scope({ id, agent, data, fresh, asked }: { id: string; agent: string | 
   );
 }
 
-function Core({ call, before, top, layer, onLayer }: { call: DeepCall; before: DeepCall | undefined; top: number; layer: number | null; onLayer: (l: number | null) => void }): JSX.Element {
+function Core({ call, before, top, full, layer, onLayer }: { call: DeepCall; before: DeepCall | undefined; top: number; full: number; layer: number | null; onLayer: (l: number | null) => void }): JSX.Element {
   return (
     <section className="core" aria-label="What Claude was sent">
       <div className={`tube ${layer === null ? "" : "focus"}`} aria-hidden="true">
         {LAYER.map((l, k) => <div key={l.key} className={layer === k ? "on" : ""} style={{ height: `${(call.layers[k]! / top) * 100}%`, background: `var(--${l.key})` }} />)}
+        {[full, call.limit].filter((v) => v < top).map((v) => <i key={v} style={{ bottom: `${(v / top) * 100}%` }} />)}
       </div>
       <div className="lay">
         <div className="total">

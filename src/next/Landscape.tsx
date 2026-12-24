@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import type { DeepCall, DeepEvent, DeepTool } from "../shared/deep.js";
+import type { DeepCall, DeepEvent, DeepTool, Scale } from "../shared/deep.js";
 import { clock, LAYER, REBUILD, span, tokens } from "./format.js";
 import { calm } from "./route.js";
 import { useApp } from "./data.js";
+import { scaleLine } from "./ui.js";
 
 const H = 340;
 const AXIS = 26;
@@ -42,7 +43,7 @@ function layerPaths(calls: DeepCall[], top: number): string[] {
   });
 }
 
-export function Landscape({ calls, tools, events, at, onAt, layer, limit }: { calls: DeepCall[]; tools: DeepTool[]; events: DeepEvent[]; at: number; onAt: (at: number) => void; layer: number | null; limit: number }): JSX.Element {
+export function Landscape({ calls, tools, events, at, onAt, layer, limit, scale, top }: { calls: DeepCall[]; tools: DeepTool[]; events: DeepEvent[]; at: number; onAt: (at: number) => void; layer: number | null; limit: number; scale: Scale; /** The context that reaches the upper edge. */ top: number }): JSX.Element {
   const { plain } = useApp();
   const id = useId();
   const n = calls.length;
@@ -53,7 +54,6 @@ export function Landscape({ calls, tools, events, at, onAt, layer, limit }: { ca
   const target = useRef(win);
   const frame = useRef(0);
 
-  const top = useMemo(() => Math.max(1, ...calls.map((c) => c.context)) * 1.12, [calls]);
   const paths = useMemo(() => layerPaths(calls, top), [calls, top]);
   const marks = useMemo((): Mark[] => calls.flatMap((c, i): Mark[] => {
     if (c.cause === "compact") return [{ at: i, text: "Compacted", kind: "compact" }];
@@ -154,7 +154,7 @@ export function Landscape({ calls, tools, events, at, onAt, layer, limit }: { ca
   }, [a, b, width]);
 
   const cursor = x(at + 0.5);
-  const scale = `matrix(${width / (b - a)} 0 0 1 ${(-a * width) / (b - a)} 0)`;
+  const stretch = `matrix(${width / (b - a)} 0 0 1 ${(-a * width) / (b - a)} 0)`;
   const layers = paths.map((d, k) => <path key={k} d={d} fill={`var(--${LAYER[k]!.key})`} className={layer === null || layer === k ? "" : "dim"} />);
   const hot = hover !== null && hover !== at ? calls[hover] : undefined;
 
@@ -182,8 +182,8 @@ export function Landscape({ calls, tools, events, at, onAt, layer, limit }: { ca
             <clipPath id={`${id}f`}><rect x={x(at + 1)} y="-20" width={Math.max(0, width - x(at + 1))} height={H + 20} /></clipPath>
           </defs>
           <g className="rise">
-            <g clipPath={`url(#${id}f)`} className="later"><g transform={scale}>{layers}</g></g>
-            <g clipPath={`url(#${id}p)`}><g transform={scale}>{layers}</g></g>
+            <g clipPath={`url(#${id}f)`} className="later"><g transform={stretch}>{layers}</g></g>
+            <g clipPath={`url(#${id}p)`}><g transform={stretch}>{layers}</g></g>
           </g>
           {marks.map((m) => {
             const px = x(m.at);
@@ -197,7 +197,10 @@ export function Landscape({ calls, tools, events, at, onAt, layer, limit }: { ca
               </g>
             );
           })}
-          {limit < top && <g className="limit"><line x1="0" x2={width} y1={H - (limit / top) * H} y2={H - (limit / top) * H} /><text x={width - 6} y={H - (limit / top) * H - 6} textAnchor="end">{`Limit ${tokens(limit)}`}</text></g>}
+          {[{ at: scale.full, text: scaleLine(scale) }, ...(limit < top ? [{ at: limit, text: `Limit ${tokens(limit)}` }] : [])].map(({ at, text }) => {
+            const y = H - (at / top) * H;
+            return <g key={text} className="limit"><line x1="0" x2={width} y1={y} y2={y} /><text x={width} y={y - 7} textAnchor="end">{text}</text></g>;
+          })}
           <line className="floor" x1="0" x2={width} y1={H} y2={H} />
           {ticks.map((i) => <text key={i} x={x(i + 0.5)} y={H + 19} textAnchor={x(i) < 20 ? "start" : x(i) > width - 24 ? "end" : "middle"}>{i === ticks[0] ? `Call ${i + 1}` : i + 1}</text>)}
           {hot && <line className="ghost" x1={x(hover! + 0.5)} x2={x(hover! + 0.5)} y1="0" y2={H} />}

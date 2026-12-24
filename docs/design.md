@@ -1165,7 +1165,10 @@ moves the scale after five compactions, and an odd one never does. What counts i
 the call before the compaction. Measured, that is about 33k below `autoCompactWindow` in
 `~/.claude/settings.json`: 217k at 250k, 267k at 300k. The setting, less 33k, is used only with
 fewer than three compactions, and without it the largest context of all. A session that went more
-than 1% past the scale gets a taller row at the same scale, with a dashed line at normal height.
+than 1% past the scale gets a taller row at the same scale, with a dashed line at normal height. The drawing on the session
+page and the column beside it use this scale too, for agents as well: the space above is what is
+free, so a small context looks small. Past the scale they shrink to fit and show the dashed line.
+A model whose window is smaller than the scale gets a second line at its limit.
 
 What a tool result cost to carry is its tokens at the cache-read price of every later call,
 up to the next compaction or the end of the range that is shown.
