@@ -35,14 +35,28 @@ describe("the map", () => {
 
   it("shows every session once, also when parents are missing or go round in a circle", () => {
     const rows = [row("orphan", { parentId: "gone" }), row("a", { parentId: "b" }), row("b", { parentId: "a" }), row("t", { coordinatorId: "project" })];
-    expect(keys(layout(rows)).sort()).toEqual(["a", "b", "orphan", "project", "t"]);
+    expect(keys(layout(rows)).sort()).toEqual(["a", "b", "orphan", "t"]);
+  });
+
+  it("gives each tree a lane as wide as the room, in the order of the starts, with single sessions side by side between", () => {
+    const at = (d: number): number => new Date(2026, 0, d, 12).getTime();
+    const rows = [row("old", { startedAt: at(1) }), row("kid", { parentId: "old", startedAt: at(1) + 1 }), row("s1", { startedAt: at(2) }), row("s2", { startedAt: at(2) + 1 }), row("s3", { coordinatorId: "p", startedAt: at(2) + 2 }), row("new", { startedAt: at(3) }), row("child", { parentId: "new", startedAt: at(3) + 1 })];
+    const plan = layout(rows, new Set(), 2400);
+    expect(plan.families.map((f) => [f.key, f.loose, f.sessions])).toEqual([["new", false, 2], ["p", true, 3], ["old", false, 2]]);
+    expect(plan.w).toBe(2400);
+    expect(plan.families.every((f) => f.w === 2400)).toBe(true);
+    const n = Object.fromEntries(plan.nodes.map((x) => [x.key, x]));
+    expect(new Set([n["new"]!.x, n["s3"]!.x, n["old"]!.x]).size).toBe(1);
+    expect([n["s3"]!.y, n["s2"]!.y]).toEqual([n["s1"]!.y, n["s1"]!.y]);
+    expect(plan.rows.map((r) => r.day)).toEqual([true, true, true]);
   });
 
   it("lets no two nodes overlap, also when agents are listed by name", () => {
     const agents = Array.from({ length: 40 }, (_, i) => ({ agentId: `x${i}` })) as LineageAgent[];
-    const rows = [row("p", { agents }), row("a", { parentId: "p" }), row("a1", { parentId: "a", agents }), ...Array.from({ length: 9 }, (_, i) => row(`c${i}`, { parentId: "p", agents: agents.slice(i * 4) })), row("q"), row("r", { agents })];
-    for (const named of [[], ["p", "c2", "a1"]]) {
-      const { nodes } = layout(rows, new Set(named));
+    const rows = [row("p", { agents }), row("a", { parentId: "p" }), row("a1", { parentId: "a", agents }), ...Array.from({ length: 9 }, (_, i) => row(`c${i}`, { parentId: "p", agents: agents.slice(i * 4) })), row("q"), row("r", { agents }), ...Array.from({ length: 6 }, (_, i) => row(`s${i}`, { agents }))];
+    for (const named of [[], ["p", "c2", "a1"], ["r", "s0", "s3"]]) {
+      const { nodes, w } = layout(rows, new Set(named));
+      expect(Math.max(...nodes.map((n) => n.x + n.w))).toBeLessThanOrEqual(w);
       const hits = nodes.flatMap((a, i) => nodes.slice(0, i).filter((b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h));
       expect(hits).toEqual([]);
     }

@@ -2,7 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent,
 import { between, centered, fit, hold, limitZoom, zoomAt, type Box, type Camera } from "./camera.js";
 import { calm } from "./route.js";
 
-const EDGE = 28;
+export const EDGE = 28;
+/** The width of the time marks at the left, which the map begins beside. */
+export const MARKS = 100;
+/** Below this zoom, boxes are too small for names. */
+const FAR = 0.42;
 /** The bar at the lower edge, which the whole picture must not lie under. */
 export const BAR = 50;
 const STEP = 1.35;
@@ -56,6 +60,12 @@ export function useCanvas(size: { w: number; h: number }, first: () => Camera | 
       const gap = 22 * cam.z * 2 ** Math.max(0, Math.ceil(Math.log2(16 / (22 * cam.z))));
       paper.backgroundSize = `${gap}px ${gap}px`;
       paper.backgroundPosition = `${cam.x}px ${cam.y}px`;
+      // What the names show, and how large they are in the map to keep their size on the screen.
+      const level = cam.z < FAR ? "far" : cam.z < 0.72 ? "mid" : "near";
+      if (el.dataset.level !== level) el.dataset.level = level;
+      // In small steps, because every change of it lays out the text again.
+      const k = (1.1 ** Math.round(Math.log(1 / cam.z) / Math.log(1.1))).toFixed(3);
+      if (el.style.getPropertyValue("--k") !== k) el.style.setProperty("--k", k);
       for (const l of listeners) l(cam, room);
       // An open tooltip closes when what it belongs to is scrolled.
       view.current?.dispatchEvent(new Event("scroll"));
@@ -78,25 +88,32 @@ export function useCanvas(size: { w: number; h: number }, first: () => Camera | 
       };
       flight = requestAnimationFrame(step);
     };
-    const whole = (): Camera => fit({ x: 0, y: 0, ...map.current }, { w: room.w, h: room.h - BAR }, EDGE);
+    const fitted = (names: number): Camera => ({ ...fit({ x: 0, y: 0, ...map.current }, { w: room.w - MARKS - names, h: room.h - BAR }, EDGE), x: EDGE + MARKS });
+    // From afar the names stand at the right of the map, and need room there.
+    const whole = (): Camera => { const all = fitted(0); return all.z < FAR ? fitted(Math.min(300, room.w * 0.3)) : all; };
     return {
       room,
       stop,
       set,
       paint,
-      wholeCamera: whole,
+      wholeCamera: (): Camera => {
+        // All of it if that can be read, or else its newest part over the full width, with names.
+        const all = whole();
+        const z = Math.max(FAR + 0.04, Math.min(1, (room.w - MARKS - 2 * EDGE) / Math.max(1, map.current.w)));
+        return all.z >= Math.min(z, FAR) ? all : { x: EDGE + MARKS, y: EDGE, z };
+      },
       by: (dx: number, dy: number) => { stop(); set({ ...cam, x: cam.x + dx, y: cam.y + dy }); },
       zoomTo: (x: number, y: number, z: number) => { stop(); set(zoomAt(cam, x, y, z)); },
       api: {
         view, world,
         now: () => cam,
         whole: () => fly(whole()),
-        start: () => fly({ x: EDGE, y: EDGE, z: 1 }),
+        start: () => fly({ x: EDGE + MARKS, y: EDGE, z: 1 }),
         look: (box: Box, z: number) => fly(centered(box, room, z)),
         still: () => performance.now() - moved > 120,
         show: (box: Box) => {
-          const axis = (at: number, long: number, wide: number): number => (at < EDGE ? EDGE - at : at + long > wide - EDGE ? Math.max(EDGE - at, wide - EDGE - at - long) : 0);
-          const [dx, dy] = [axis(cam.x + box.x * cam.z, box.w * cam.z, room.w), axis(cam.y + box.y * cam.z, box.h * cam.z, room.h - BAR)];
+          const axis = (at: number, long: number, wide: number, least = EDGE): number => (at < least ? least - at : at + long > wide - EDGE ? Math.max(least - at, wide - EDGE - at - long) : 0);
+          const [dx, dy] = [axis(cam.x + box.x * cam.z, box.w * cam.z, room.w, MARKS + EDGE), axis(cam.y + box.y * cam.z, box.h * cam.z, room.h - BAR)];
           if (dx || dy) fly({ ...cam, x: cam.x + dx, y: cam.y + dy });
         },
         center: (x: number, y: number) => { stop(); set({ x: room.w / 2 - x * cam.z, y: room.h / 2 - y * cam.z, z: cam.z }); },

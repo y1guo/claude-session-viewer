@@ -1223,9 +1223,20 @@ about 1 s to the end.
 - What is looked at never moves on its own. When a refresh or a list of agents arranges the
   map anew, the selected session, or the one nearest the middle when that is out of sight,
   stays where it is on the screen. The others may move around it.
-- Families are set in rows in the order of their starts, the newest first. Activity and cost
-  would be the more telling orders, but both change with every refresh. More than six
-  childless sessions of one parent stand in a grid with one line to it. Nothing is folded away.
+- Everything stands in one column in the order of the starts, the newest first. Activity and
+  cost would be the more telling orders, but both change with every refresh. The horizontal
+  axis has one meaning, one step deeper: every root is at the left, and each tree has a shaded
+  lane over the full width. Sessions without a tree stand side by side between the lanes; one
+  that a project started names it instead of getting a box for it. More than six childless
+  sessions of one parent stand in a grid with one line to it. Nothing is folded away.
+- The lanes fill the width the page opened with. A window that changes does not arrange the
+  map anew.
+- The marks at the left (`Time.tsx`) say when each row started, thinned out when they come too
+  close, with the day in sight at the top. A day before the range also says when its first row
+  was last active, which is why it is there.
+- What a box shows follows the zoom (`data-level`): everything, then only the name, then a
+  plain box with one name for each family at its right. Names keep their size on the screen
+  through `--k`. The boxes and lines never change, so zooming out always keeps the trees.
 - A press selects, and a double press opens, so that a press while moving loses nothing. The
   selection is in the address, and the place of the camera is kept for the way back.
 - The details stand beside what is selected (`beside` in `camera.ts`), on the side they had

@@ -5,9 +5,14 @@ const HEIGHT = 74;
 const GAP = 14;
 /** Room for the lines between a session and those it started. */
 const LINES = 62;
-const FAMILY = 64;
-/** Width to height of the whole map. */
-const SHAPE = 1.8;
+/** Around a tree in its lane, between lanes, and between days. */
+const SIDE = 26;
+const LANE = 58;
+const DAY = 130;
+/** The least from one lane to the next, so that the names beside them do not touch when the map is small. */
+const PITCH = 196;
+/** Columns of single sessions that always fit. */
+const LEAST = 6;
 const PAD = 14;
 /** More childless ones than this stand in a grid with one line to all of them. */
 const COLUMN = 6;
@@ -17,12 +22,13 @@ const DOTS = 14;
 const CHIP = { w: 212, h: 30 };
 const HEAD = 62;
 
-export interface Node { key: string; session: LineageSession | null; name: string; count: number; x: number; y: number; w: number; h: number; /** Whose grid it stands in. */ groupOf?: string }
+export interface Node { key: string; session: LineageSession | null; name: string; count: number; x: number; y: number; w: number; h: number; /** Whose grid it stands in. */ groupOf?: string; /** The project that started it, when it has no box. */ from?: string }
 /** A frame around many childless sessions that one session started. */
 export interface Group { key: string; of: string; x: number; y: number; w: number; h: number }
 export interface Edge { from: Node; to: Node | Group; weight: number }
-interface Family { x: number; y: number; w: number; h: number }
-export interface Plan { nodes: Node[]; groups: Group[]; edges: Edge[]; w: number; h: number }
+export interface Row { y: number; began: number; /** The first row of its day. */ day: boolean; /** When it was last active. */ last: number }
+export interface Family { key: string; name: string; /** Single sessions, not a tree. */ loose: boolean; about?: string; sessions: number; agents: number; cost: number; began: number; last: number; x: number; y: number; w: number; h: number }
+export interface Plan { nodes: Node[]; groups: Group[]; edges: Edge[]; families: Family[]; rows: Row[]; w: number; h: number }
 
 /** How many columns make a grid of `n` cells about 1.6 times as wide as it is high. */
 const columns = (n: number, w: number, h: number): number => Math.max(1, Math.round(Math.sqrt((n * h * 1.6) / w)));
@@ -36,16 +42,17 @@ function size(s: LineageSession | null, named: boolean): { w: number; h: number 
 }
 
 /**
- * Families from left to right: whoever started a session is one column before it, level with its
- * first child. The families are then set in rows, the one that began last at the upper left. The order is that of the starts, because activity and costs change with every refresh.
- * `named` are the sessions whose agents are listed by name.
+ * Each family goes from left to right: whoever started a session is one column before it, level
+ * with its first child. Families follow each other downward in the order of their starts, the
+ * newest first, because activity and costs change with every refresh.
+ * `named` are the sessions whose agents are listed by name. `room` is the width there is to fill.
  */
-export function layout(sessions: LineageSession[], named: ReadonlySet<string> = new Set()): Plan {
+export function layout(sessions: LineageSession[], named: ReadonlySet<string> = new Set(), room = 0): Plan {
   const ids = new Set(sessions.map((s) => s.sessionId));
   const childrenOf = new Map<string, LineageSession[]>();
   const roots = new Map<string, { session: LineageSession | null; name: string; began: number }>();
   for (const s of sessions) {
-    const began = s.startedAt ?? 0;
+    const began = s.startedAt ?? s.lastActivityAt ?? 0;
     const parent = s.parentId && ids.has(s.parentId) ? s.parentId : s.coordinatorId;
     if (!parent) {
       roots.set(s.sessionId, { session: s, name: s.title, began });
@@ -57,7 +64,7 @@ export function layout(sessions: LineageSession[], named: ReadonlySet<string> = 
       roots.set(parent, { session: null, name: s.project?.name ?? known?.name ?? "A project", began: Math.min(began, known?.began ?? Infinity) });
     }
   }
-  const plan: Plan = { nodes: [], groups: [], edges: [], w: 0, h: 0 };
+  const plan: Plan = { nodes: [], groups: [], edges: [], families: [], rows: [], w: 0, h: 0 };
   const placed = new Set<string>();
   const cost = (s: LineageSession): number => s.rollup.costUsd ?? 0;
 
@@ -107,44 +114,80 @@ export function layout(sessions: LineageSession[], named: ReadonlySet<string> = 
   };
 
   // Each family is laid out at the origin, then moved to its place.
-  const parts: { family: Family; nodes: Node[]; groups: Group[] }[] = [];
-  const start = (key: string, session: LineageSession | null, name: string): void => {
+  interface Part { family: Family; nodes: Node[]; groups: Group[] }
+  const parts: Part[] = [];
+  const start = (key: string, session: LineageSession | null, name: string, began: number): void => {
     if (placed.has(key)) return;
     const [n, g] = [plan.nodes.length, plan.groups.length];
-    const { w, h } = place(key, session, name, 0, 0);
-    parts.push({ family: { x: 0, y: 0, w, h }, nodes: plan.nodes.slice(n), groups: plan.groups.slice(g) });
-  };
-  for (const [key, r] of [...roots].sort((a, b) => b[1].began - a[1].began)) start(key, r.session, r.name);
-  // Links that go round in a circle have no root; show the sessions all the same.
-  for (const s of sessions) start(s.sessionId, s, s.title);
-
-  flow(parts.map((p) => p.family));
-  for (const { family, nodes, groups } of parts) {
-    for (const box of [...nodes, ...groups]) {
-      box.x += family.x;
-      box.y += family.y;
+    let { w, h } = place(key, session, name, 0, 0);
+    let own = plan.nodes.slice(n);
+    const of = own.flatMap((o) => o.session ?? []);
+    const loose = of.length === 1;
+    if (loose && own.length > 1) {
+      // A project with one session here: the session says so itself, instead of a tree of two boxes.
+      const one = own.find((o) => o.session)!;
+      [one.x, one.y, one.from] = [0, 0, name];
+      plan.nodes.splice(n, own.length, one);
+      plan.edges = plan.edges.filter((e) => e.to !== one);
+      own = [one];
+      [w, h] = [one.w, one.h];
     }
-    plan.w = Math.max(plan.w, family.x + family.w);
-    plan.h = Math.max(plan.h, family.y + family.h);
+    parts.push({ family: { key, name, loose, began, last: Math.max(...of.map((o) => o.lastActivityAt ?? 0)), sessions: of.length, agents: of.reduce((k, o) => k + o.agents.length, 0), cost: of.reduce((k, o) => k + cost(o), 0), x: 0, y: 0, w, h }, nodes: own, groups: plan.groups.slice(g) });
+  };
+  for (const [key, r] of [...roots].sort((a, b) => b[1].began - a[1].began)) start(key, r.session, r.name, r.began);
+  // Links that go round in a circle have no root; show the sessions all the same.
+  for (const s of sessions) start(s.sessionId, s, s.title, s.startedAt ?? s.lastActivityAt ?? 0);
+
+  // Everything stands in one column in the order of its start. A tree has a lane to itself, with
+  // its root at the left. Single sessions between two trees stand together in even columns.
+  const inner = Math.max(LEAST * (NODE + GAP) - GAP, room - 2 * SIDE, ...parts.map((p) => p.family.w));
+  const shift = (p: Part, x: number, y: number): void => {
+    for (const box of [...p.nodes, ...p.groups]) {
+      box.x += x;
+      box.y += y;
+    }
+  };
+  plan.w = inner + 2 * SIDE;
+  let y = 0;
+  let day = "";
+  for (let i = 0; i < parts.length; ) {
+    const { family } = parts[i]!;
+    const today = dayOf(family.began);
+    const fresh = today !== day;
+    day = today;
+    if (i) y = Math.max(y + (fresh ? DAY : LANE), plan.families.at(-1)!.y + PITCH);
+    if (!family.loose) {
+      plan.rows.push({ y, began: family.began, day: fresh, last: family.last });
+      shift(parts[i]!, SIDE, y + SIDE);
+      plan.families.push({ ...family, y, w: plan.w, h: family.h + 2 * SIDE });
+      y += family.h + 2 * SIDE;
+      i++;
+      continue;
+    }
+    let end = i;
+    while (end < parts.length && parts[end]!.family.loose && dayOf(parts[end]!.family.began) === today) end++;
+    const run = parts.slice(i, end);
+    const top = y;
+    for (let k = 0; k < run.length; ) {
+      const row: Part[] = [];
+      let x = SIDE;
+      if (k) y += GAP;
+      // A box that lists its agents by name is wider than the others.
+      while (k < run.length && (!row.length || x + run[k]!.family.w <= SIDE + inner)) {
+        const p = run[k++]!;
+        shift(p, x, y);
+        x += p.family.w + GAP;
+        row.push(p);
+      }
+      plan.rows.push({ y, began: row[0]!.family.began, day: fresh && row[0] === run[0], last: Math.max(...row.map((p) => p.family.last)) });
+      y += Math.max(...row.map((p) => p.family.h));
+    }
+    const names = [...new Set(run.map((p) => p.nodes[0]!.name))];
+    plan.families.push({ ...family, name: run.length === 1 ? names[0]! : `${run.length} single sessions`, about: run.length === 1 ? undefined : names.join(", "), agents: run.reduce((n, p) => n + p.family.agents, 0), cost: run.reduce((n, p) => n + p.family.cost, 0), sessions: run.length, y: top, w: plan.w, h: y - top });
+    i = end;
   }
+  plan.h = y;
   return plan;
 }
 
-/** Sets the boxes in rows, in order, like words on a page. The rows are as wide as gives the whole about the shape of a screen. */
-function flow(boxes: Family[]): void {
-  const set = (wide: number): number => {
-    let [x, y, high] = [0, 0, 0];
-    for (const b of boxes) {
-      if (x && x + b.w > wide) [x, y, high] = [0, y + high + FAMILY, 0];
-      [b.x, b.y] = [x, y];
-      x += b.w + FAMILY;
-      high = Math.max(high, b.h);
-    }
-    return y + high;
-  };
-  const widest = Math.max(0, ...boxes.map((b) => b.w));
-  let wide = widest;
-  // In whole columns, so that a small change of the map seldom changes the width.
-  while (set(wide) * SHAPE > wide) wide += NODE + LINES;
-  set(wide);
-}
+const dayOf = (t: number): string => new Date(t).toDateString();
