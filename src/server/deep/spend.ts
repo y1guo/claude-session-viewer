@@ -3,9 +3,9 @@ import type { CauseSplit, SpendResponse } from "../../shared/deep.js";
 import { addSplit, contextOf, copies, localDay, redoOf, setupPrice, splitCost, sum, type CallDbRow, type Config, type FileRow } from "./calls.js";
 import type { DeepDb } from "./store.js";
 
-/** What the calls between two moments cost, and what each amount went to. */
-export function spendOf(db: DeepDb, index: DB, cfg: Config, from: number, to: number): SpendResponse {
-  const files = new Map((db.prepare("SELECT * FROM file").all() as FileRow[]).map((f) => [f.id, f]));
+/** What the calls between two moments cost, and what each amount went to. In all sessions, or in one with its agents, or in one agent. */
+export function spendOf(db: DeepDb, index: DB, cfg: Config, from: number, to: number, only?: { session: string; agent?: string }): SpendResponse {
+  const files = new Map((db.prepare("SELECT * FROM file").all() as FileRow[]).filter((f) => !only || (f.session_id === only.session && (!only.agent || f.agent_id === only.agent))).map((f) => [f.id, f]));
   const total: CauseSplit = [0, 0, 0, 0];
   const days = new Map<number, { day: number; cost: CauseSplit; calls: number }>();
   const sessions = new Map<string, SpendResponse["sessions"][number]>();
@@ -20,7 +20,9 @@ export function spendOf(db: DeepDb, index: DB, cfg: Config, from: number, to: nu
 
   const byFile = new Map<number, CallDbRow[]>();
   // A file is read whole when any of its calls is in range: a call's cause needs the one before it.
-  for (const r of db.prepare("SELECT * FROM call WHERE file_id IN (SELECT DISTINCT file_id FROM call WHERE ts BETWEEN ? AND ?) ORDER BY file_id, seq").all(from, to) as CallDbRow[]) {
+  const inRange = "SELECT DISTINCT file_id FROM call WHERE ts BETWEEN ? AND ?";
+  const wanted = only ? `${inRange} AND file_id IN (SELECT id FROM file WHERE session_id = ?)` : inRange;
+  for (const r of db.prepare(`SELECT * FROM call WHERE file_id IN (${wanted}) ORDER BY file_id, seq`).all(from, to, ...(only ? [only.session] : [])) as CallDbRow[]) {
     const list = byFile.get(r.file_id);
     if (list) list.push(r);
     else byFile.set(r.file_id, [r]);

@@ -107,6 +107,15 @@ describe("session relationships", () => {
     expect(r.children.map((s) => s.sessionId)).toEqual(["grandchild"]);
   });
 
+  it("says what each child ran as, with its agents", async () => {
+    const request = db.prepare("INSERT INTO request (message_id, session_id, agent_id, source_file, ts, model, effort, cost_usd) VALUES (?, ?, ?, 'f', 1, 'm', ?, ?)");
+    request.run("1", "grandchild", null, "high", 2);
+    request.run("2", "grandchild", "a", "low", 1);
+    request.run("3", "sibling", null, "high", 5);
+    const r = await get<SessionDetailResponse>("/api/sessions/child");
+    expect(r.children[0]!.usage.map((u) => [u.effort, u.apiCalls, u.costUsd]).sort()).toEqual([["high", 1, 2], ["low", 1, 1]]);
+  });
+
   it("completes the family of anything in range, and counts what has no link", async () => {
     const r = await get<LineageResponse>("/api/lineage?from=1500");
     expect(r.sessions.map((s) => s.sessionId).sort()).toEqual(["child", "grandchild", "root", "sibling", "thread"]);
