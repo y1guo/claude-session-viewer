@@ -39,3 +39,28 @@ export function between(a: Camera, b: Camera, t: number): Camera {
   const k = Math.abs(b.z - a.z) < 1e-6 ? t : (z - a.z) / (b.z - a.z);
   return { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z };
 }
+
+export type Side = "right" | "left" | "below" | "above";
+const APART = 12;
+const within = (at: number, least: number, most: number): number => Math.max(least, Math.min(at, most));
+
+/** A place for a card next to `spot` and inside `room`, on the side it had if that still has space. Null when no side has. */
+export function beside(spot: Box, card: Size, room: Box, had?: Side): { x: number; y: number; side: Side } | null {
+  const [right, bottom] = [room.x + room.w, room.y + room.h];
+  const at: Record<Side, { x: number; y: number }> = {
+    right: { x: Math.max(room.x, spot.x + spot.w + APART), y: within(spot.y, room.y, bottom - card.h) },
+    left: { x: Math.min(right - card.w, spot.x - APART - card.w), y: within(spot.y, room.y, bottom - card.h) },
+    below: { x: within(spot.x, room.x, right - card.w), y: Math.max(room.y, spot.y + spot.h + APART) },
+    above: { x: within(spot.x, room.x, right - card.w), y: Math.min(bottom - card.h, spot.y - APART - card.h) },
+  };
+  const fits = (s: Side): boolean => at[s].x >= room.x && at[s].x + card.w <= right && at[s].y >= room.y && at[s].y + card.h <= bottom;
+  const side = [...(had ? [had] : []), "right" as const, "left" as const, "below" as const, "above" as const].find(fits);
+  return side ? { ...at[side], side } : null;
+}
+
+/** The part of a box inside another. Null when they do not meet. */
+export function overlap(a: Box, b: Box): Box | null {
+  const [x, y] = [Math.max(a.x, b.x), Math.max(a.y, b.y)];
+  const [w, h] = [Math.min(a.x + a.w, b.x + b.w) - x, Math.min(a.y + a.h, b.y + b.h) - y];
+  return w > 0 && h > 0 ? { x, y, w, h } : null;
+}

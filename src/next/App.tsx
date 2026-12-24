@@ -1,9 +1,10 @@
-import { Component, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { DeepStatus } from "../shared/deep.js";
 import type { SessionsResponse, UiConfig } from "../shared/types.js";
 import { get, useRefresh } from "../web/api.js";
 import { classicUrl } from "../web/versions.js";
 import { AppContext, useAnswer, useApp, type Source } from "./data.js";
+import { Edge, savedWidth } from "./Edge.js";
 import { clock, exact, relative } from "./format.js";
 import { useOpened } from "./opened.js";
 import { Palette } from "./Palette.js";
@@ -32,6 +33,9 @@ const FOOT: typeof NAV = [
   { view: "settings", path: "settings", name: "Settings", icon: <><path d="M2 5.500h7M13 5.500h3M2 12.500h3M9 12.500h7" /><circle cx="11" cy="5.500" r="2" /><circle cx="7" cy="12.500" r="2" /></> },
   { view: "guide", path: "guide", name: "Guide", icon: <><circle cx="9" cy="9" r="7" /><path d="M7 7.200a2 2 0 1 1 2.700 1.900c-.5.200-.7.500-.7 1.100M9 12.600v.1" /></> },
 ];
+
+/** Pages of words and short lists, which gain nothing from a very wide window. */
+const CALM: View[] = ["setup", "settings", "guide"];
 
 /** How far the first reading of the transcripts is, and whether it goes on. Asked again with each refresh. */
 function useStatus(tick: number): DeepStatus | null {
@@ -134,7 +138,7 @@ export default function App(): JSX.Element {
 
   return (
     <AppContext.Provider value={app}>
-      <div className="app">
+      <div className="app" style={{ "--wider": savedWidth() } as CSSProperties}>
         <a className="skip" href="#main">Skip to the page</a>
         <aside>
           <div className="brand"><i aria-hidden="true"><b /><b /><b /><b /></i>Session observatory</div>
@@ -156,7 +160,8 @@ export default function App(): JSX.Element {
             </div>
           </div>
         </aside>
-        <main id="main" tabIndex={-1}>
+        <Edge />
+        <main id="main" tabIndex={-1} className={CALM.includes(route.view) ? "calm" : undefined}>
           {status?.stopped && <p className="reading" role="alert">The process that reads the transcripts stopped, so this page may be behind. It is being started again. The log of the service says why it ended.</p>}
           {status && status.files > 0 && !status.stopped && !status.ready && status.total > 0 && (
             <div className="reading" role="status">

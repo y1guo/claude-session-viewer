@@ -4,7 +4,7 @@ import { calm } from "./route.js";
 
 const EDGE = 28;
 /** The bar at the lower edge, which the whole picture must not lie under. */
-const BAR = 50;
+export const BAR = 50;
 const STEP = 1.35;
 const MINI = { w: 190, h: 124 };
 /** Pointer travel that makes a press a drag. */
