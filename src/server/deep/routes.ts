@@ -106,7 +106,7 @@ export function createDeepRoutes(index: DB, deep: Deep): Hono {
     const tools = (db.prepare("SELECT id, name, label, seq, line, result_line AS resultLine, start, end, error, tokens FROM tool WHERE file_id = ? ORDER BY line").all(file.id) as (Omit<DeepTool, "error"> & { error: number })[])
       .map((t): DeepTool => ({ ...t, error: t.error === 1 }));
     const events = db.prepare("SELECT line, kind, ts, seq, label FROM event WHERE file_id = ? ORDER BY line").all(file.id) as DeepEvent[];
-    return c.json({ file: infoOf(file), files: files.map(infoOf), calls, tools, events } satisfies ReplayResponse);
+    return c.json({ file: infoOf(file), files: files.map(infoOf), scale: scaleOf(db), calls, tools, events } satisfies ReplayResponse);
   });
 
   /** Everything the model was sent in one call, part by part. */

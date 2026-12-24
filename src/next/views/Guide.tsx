@@ -32,7 +32,7 @@ export function Guide(): JSX.Element {
               <figcaption><span><Swatch of="res" />Tool results</span><span><Swatch of="claude" />Conversation</span><span><Swatch of="tools" />Setup</span></figcaption>
             </figure>
             <p>This is an invented session. Each step is one call to Claude, and its height is everything that was sent in it. The conversation grows until a compaction replaces it with a summary, which is the sudden drop.</p>
-            <p>All sessions share one scale. A normal row is full where your sessions are usually compacted. One that went further gets a taller row, and the dashed line marks the normal height.</p>
+            <p>All sessions share one scale. A normal row is full where your sessions are usually compacted. One that went further gets a taller row, and the dashed line marks the normal height. On the page of a session the drawing has the same ceiling, so the space above it is what was still free.</p>
           </div>
         </section>
         <section>
