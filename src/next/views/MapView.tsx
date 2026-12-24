@@ -1,9 +1,9 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { CanvasBar, forBrowser, MiniMap, ownKey, useCanvas } from "../Canvas.js";
-import type { Camera } from "../camera.js";
+import { BAR, CanvasBar, forBrowser, MiniMap, ownKey, useCanvas, type Canvas } from "../Canvas.js";
+import { beside, overlap, type Box, type Camera, type Side } from "../camera.js";
 import type { LineageAgent, LineageResponse, LineageSession } from "../../shared/types.js";
 import { useApi, useApp, type Source } from "../data.js";
-import { plural, relative, usd } from "../format.js";
+import { dayTime, plural, relative, usd } from "../format.js";
 import { layout, type Node, type Plan } from "../layout.js";
 import { go, sessionUrl, setParams } from "../route.js";
 import { Empty, Fact, Head, Loading, linkTo, Problem, Say, Segments, sessionLink, SourceButton, STATE, State } from "../ui.js";
@@ -105,14 +105,6 @@ function Chart({ range, sessions, at, agent }: { range: string; sessions: Lineag
     const key = nodeOf(e)?.dataset.key;
     if (key && !forBrowser(e) && !(e.target as Element).closest("[data-tool]") && byKey.get(key)?.session) open(key, agentOf(e));
   };
-  // Away from what is selected, so that it does not cover it.
-  const side = useMemo(() => {
-    const el = canvas.view.current;
-    if (!el || !chosen) return "right";
-    const c = canvas.now();
-    if (el.clientWidth < 700) return (chosen.y + chosen.h / 2) * c.z + c.y > el.clientHeight / 2 ? "" : "bottom";
-    return (chosen.x + chosen.w / 2) * c.z + c.x > el.clientWidth / 2 ? "left" : "right";
-  }, [chosen?.key]);
   /** Select from the details, which are then drawn anew: the focus goes to the map. */
   const pick = (n: Node | null): void => {
     canvas.view.current?.focus({ preventScroll: true });
@@ -147,7 +139,7 @@ function Chart({ range, sessions, at, agent }: { range: string; sessions: Lineag
         if (n) canvas.show(n);
       }}
     >
-      {chosen && <Details key={`${chosen.key}/${side}`} side={side} n={chosen} agent={chosen.session?.agents.find((a) => a.agentId === agent) ?? null} from={plan.edges.find((e) => e.to.key === chosen.key || e.to.key === `${chosen.groupOf}+`)?.from ?? null} named={named.has(chosen.key)} onList={list} onPick={pick} />}
+      {chosen && <Details key={chosen.key} canvas={canvas} n={chosen} agent={chosen.session?.agents.find((a) => a.agentId === agent) ?? null} from={plan.edges.find((e) => e.to.key === chosen.key || e.to.key === `${chosen.groupOf}+`)?.from ?? null} named={named.has(chosen.key)} onList={list} onPick={pick} />}
       <div ref={canvas.world} className={`map ${chosen ? "near" : ""}`} style={{ width: plan.w, height: plan.h }}>
         {plan.groups.map((g) => <div key={g.key} className="group" style={{ left: g.x, top: g.y, width: g.w, height: g.h }} />)}
         <svg width={plan.w} height={plan.h} aria-hidden="true">
@@ -204,16 +196,42 @@ function Agents({ s, chosen, named, showCost }: { s: LineageSession; chosen: str
   );
 }
 
-/** What is selected, in words. The map itself has no room for them when it is small. */
-function Details({ side, n, agent, from, named, onList, onPick }: { side: string; n: Node; agent: LineageAgent | null; from: Node | null; named: boolean; onList: (key: string) => void; onPick: (n: Node | null) => void }): JSX.Element {
+/** What is selected, in words, next to it. The map itself has no room for them when it is small. */
+function Details({ canvas, n, agent, from, named, onList, onPick }: { canvas: Canvas; n: Node; agent: LineageAgent | null; from: Node | null; named: boolean; onList: (key: string) => void; onPick: (n: Node | null) => void }): JSX.Element {
   const { showCost } = useApp();
   const s = n.session;
+  const card = useRef<HTMLElement>(null);
+  const side = useRef<Side>();
+  useLayoutEffect(() => {
+    const el = card.current!;
+    let size = { w: 0, h: 0 };
+    let measured = "";
+    let dot: HTMLElement | null | undefined;
+    return canvas.onPaint((c, view) => {
+      // Its limits come from the size of the canvas.
+      if (measured !== (measured = `${view.w} ${view.h}`)) size = { w: el.offsetWidth, h: el.offsetHeight };
+      const room = { x: 8, y: 8, w: view.w - 16, h: view.h - BAR - 16 };
+      const seen = (b: Box): Box | null => overlap({ x: b.x * c.z + c.x, y: b.y * c.z + c.y, w: b.w * c.z, h: b.h * c.z }, { x: 0, y: 0, ...view });
+      const spot = seen(n);
+      el.style.visibility = spot ? "" : "hidden";
+      if (!spot) return;
+      // A session that fills the view has no side with space: then next to the agent, or over its end.
+      // The map is drawn after the details, so its dots are not there at first.
+      if (agent) dot ??= canvas.world.current?.querySelector<HTMLElement>(`[data-agent="${CSS.escape(agent.agentId)}"]`);
+      const near = dot && seen({ x: n.x + dot.offsetLeft, y: n.y + dot.offsetTop, w: dot.offsetWidth, h: dot.offsetHeight });
+      const to = beside(spot, size, room, side.current) ?? (near && beside(near, size, room, side.current));
+      side.current = to?.side;
+      const { x, y } = to ?? { x: room.x + room.w - size.w, y: room.y };
+      el.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    });
+  }, [canvas, n, agent, named]);
   return (
-    <section className={`chosenbox ${side}`} data-tool="" data-scrolls="" aria-label="Selected">
+    <section ref={card} className="chosenbox" data-tool="" data-scrolls="" aria-label="Selected">
       <header><h2>{agent ? agentName(agent) : n.name}</h2><button className="quiet" aria-label="Clear the selection" onClick={() => onPick(null)}>✕</button></header>
       {agent ? <p className="mute small">{`Agent of ${n.name}. ${agentCost(agent, showCost)}${agent.lastActivityAt ? `, ${relative(agent.lastActivityAt)}` : ""}.`}</p>
         : s ? <State of={s}>{`, ${relative(s.lastActivityAt)}${showCost && s.rollup.costUsd !== null ? `, ${usd(s.rollup.costUsd)} with its agents` : ""}`}</State>
           : <p className="mute small">{`A project in the cloud, which has no transcript here. It started ${plural(n.count, "session")} on this computer.`}</p>}
+      {!agent && s?.startedAt && <p className="mute small">{`Started ${dayTime(s.startedAt)}`}</p>}
       {!agent && from && <p className="small">{"Started by "}<button className="link" onClick={() => onPick(from)}>{from.name}</button></p>}
       {s && (
         <div className="row">

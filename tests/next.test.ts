@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LineageAgent, LineageSession } from "../src/shared/types.js";
-import { fit, hold, zoomAt, type Camera } from "../src/next/camera.js";
+import { beside, fit, hold, zoomAt, type Camera } from "../src/next/camera.js";
 import { layout } from "../src/next/layout.js";
 import { place } from "../src/next/place.js";
 
@@ -49,6 +49,19 @@ describe("the map", () => {
 });
 
 describe("the camera of the map", () => {
+  it("puts a card next to its session, inside the room, and leaves it there while it fits", () => {
+    const room = { x: 0, y: 0, w: 1000, h: 600 };
+    const card = { w: 320, h: 200 };
+    const at = (x: number, y: number, w = 100, had?: "left"): unknown => beside({ x, y, w, h: 50 }, card, room, had);
+    expect(at(400, 100)).toEqual({ x: 512, y: 100, side: "right" });
+    expect(at(800, 580)).toEqual({ x: 468, y: 400, side: "left" });
+    expect(at(400, 100, 100, "left")).toEqual({ x: 68, y: 100, side: "left" });
+    expect(at(100, 100, 800)).toEqual({ x: 100, y: 162, side: "below" });
+    expect(at(700, 500, 250)).toMatchObject({ side: "left" });
+    expect(at(50, 400, 900)).toEqual({ x: 50, y: 188, side: "above" });
+    expect(beside(room, card, room)).toBeNull();
+  });
+
   const view = { w: 1000, h: 600 };
   const on = (c: Camera, x: number, y: number): number[] => [x * c.z + c.x, y * c.z + c.y];
 

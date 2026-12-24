@@ -1219,3 +1219,6 @@ about 1 s to the end.
   childless sessions of one parent stand in a grid with one line to it. Nothing is folded away.
 - A press selects, and a double press opens, so that a press while moving loses nothing. The
   selection is in the address, and the place of the camera is kept for the way back.
+- The details stand beside what is selected (`beside` in `camera.ts`), on the side they had
+  while it has space, and follow the camera through `onPaint`. They say when a session
+  started, because the range picks sessions by their last activity.
