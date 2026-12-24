@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { BAR, CanvasBar, forBrowser, MiniMap, ownKey, useCanvas, type Canvas } from "../Canvas.js";
+import { Marks } from "../Time.js";
+import { BAR, CanvasBar, EDGE, forBrowser, MARKS, MiniMap, ownKey, useCanvas, type Canvas } from "../Canvas.js";
 import { beside, overlap, type Box, type Camera, type Side } from "../camera.js";
 import type { LineageAgent, LineageResponse, LineageSession } from "../../shared/types.js";
 import { useApi, useApp, type Source } from "../data.js";
@@ -28,10 +29,14 @@ export function MapView({ params }: { params: URLSearchParams }): JSX.Element {
   const range = params.get("range") ?? "7";
   const answer = useApi<LineageResponse>(`lineage/${range}`, false, () => `lineage?from=${rangeStart(range)}`);
   const d = answer.data;
+  // The map fills the width it opens with. It is not arranged anew while the window changes.
+  const page = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useLayoutEffect(() => setWidth(page.current!.clientWidth), []);
   const agents = d?.sessions.reduce((n, s) => n + s.agents.length, 0) ?? 0;
 
   return (
-    <div className="mappage">
+    <div className="mappage" ref={page}>
       <Head
         title={<Say plain="Recorded links between sessions">Who started whom</Say>}
         aside={<>
@@ -43,7 +48,7 @@ export function MapView({ params }: { params: URLSearchParams }): JSX.Element {
         Each session follows the one that started it. Dots are its agents{showCost ? ", larger when they cost more" : ""}.{d?.unlinked ? ` ${plural(d.unlinked, "more session")} recorded no link and ${d.unlinked === 1 ? "is" : "are"} not drawn.` : ""}
       </Head>
       <div className="filters"><Ranges value={range} fallback="7" /><span className="mute small maphint">Drag or scroll to move. Pinch, or hold ⌘ and scroll, to zoom. Double-click a session to open it.</span></div>
-      {!d ? (answer.error ? <Problem text={answer.error} retry={answer.retry} /> : <Loading what="the map" />) : !d.sessions.length ? <Empty>No session recorded a link in this time.</Empty> : <Chart key={range} range={range} sessions={d.sessions} at={params.get("at")} agent={params.get("agent")} />}
+      {!d ? (answer.error ? <Problem text={answer.error} retry={answer.retry} /> : <Loading what="the map" />) : !d.sessions.length ? <Empty>No session recorded a link in this time.</Empty> : width > 0 && <Chart key={range} width={width} range={range} sessions={d.sessions} at={params.get("at")} agent={params.get("agent")} />}
     </div>
   );
 }
@@ -53,12 +58,13 @@ let left: { range: string; plan: Plan; camera: Camera; named: ReadonlySet<string
 
 const select = (at: string | null, agent: string | null = null): void => setParams({ at, agent });
 
-function Chart({ range, sessions, at, agent }: { range: string; sessions: LineageSession[]; at: string | null; agent: string | null }): JSX.Element {
+function Chart({ width, range, sessions, at, agent }: { width: number; range: string; sessions: LineageSession[]; at: string | null; agent: string | null }): JSX.Element {
   const { showCost } = useApp();
   const [before] = useState(() => (left?.range === range ? left : null));
   const [named, setNamed] = useState<ReadonlySet<string>>(() => before?.named ?? new Set());
   const [near, setNear] = useState<string | null>(null);
-  const plan = useMemo(() => layout(sessions, named), [sessions, named]);
+  const plan = useMemo(() => layout(sessions, named, width - MARKS - 2 * EDGE - 2), [sessions, named, width]);
+  const since = useMemo(() => rangeStart(range), [plan]);
   const byKey = useMemo(() => new Map(plan.nodes.map((n) => [n.key, n])), [plan]);
   const chosen = at ? (byKey.get(at) ?? null) : null;
   const canvas = useCanvas(plan, () => before?.camera ?? chosen);
@@ -141,6 +147,7 @@ function Chart({ range, sessions, at, agent }: { range: string; sessions: Lineag
     >
       {chosen && <Details key={chosen.key} canvas={canvas} n={chosen} agent={chosen.session?.agents.find((a) => a.agentId === agent) ?? null} from={plan.edges.find((e) => e.to.key === chosen.key || e.to.key === `${chosen.groupOf}+`)?.from ?? null} named={named.has(chosen.key)} onList={list} onPick={pick} />}
       <div ref={canvas.world} className={`map ${chosen ? "near" : ""}`} style={{ width: plan.w, height: plan.h }}>
+        {plan.families.map((f) => !f.loose && <div key={f.key} className="tree" style={{ left: f.x, top: f.y, width: f.w, height: f.h }} />)}
         {plan.groups.map((g) => <div key={g.key} className="group" style={{ left: g.x, top: g.y, width: g.w, height: g.h }} />)}
         <svg width={plan.w} height={plan.h} aria-hidden="true">
           {plan.edges.map((e) => {
@@ -151,10 +158,13 @@ function Chart({ range, sessions, at, agent }: { range: string; sessions: Lineag
             return <path key={e.to.key} className={on ? "on" : ""} d={`M${x1} ${y1}C${x1 + 34} ${y1} ${e.to.x - 34} ${y2} ${e.to.x} ${y2}`} strokeWidth={showCost ? 1.5 + 7 * Math.sqrt(e.weight / most) : 2} />;
           })}
         </svg>
+        {plan.families.map((f) => <div key={f.key} className="family" aria-hidden="true" style={{ left: plan.w, top: f.y }}><b>{f.name}</b><span>{`${f.about ?? plural(f.sessions, "session")}${f.agents ? `, ${plural(f.agents, "agent")}` : ""}${showCost ? `, ${usd(f.cost)}` : ""}`}</span></div>)}
         {plan.nodes.map((n) => <Item key={n.key} n={n} on={kin?.has(n.key) ?? false} chosen={n === chosen} agent={n === chosen ? agent : null} named={named.has(n.key)} showCost={showCost} />)}
       </div>
+      <Marks canvas={canvas} plan={plan} since={since} />
       <CanvasBar canvas={canvas} chosen={center} />
       <MiniMap canvas={canvas} size={plan}>
+        {plan.families.map((f) => !f.loose && <rect key={`${f.key}-`} className="tree" x={f.x} y={f.y} width={f.w} height={f.h} />)}
         {plan.nodes.map((n) => <rect key={n.key} className={n.session ? STATE[n.session.live].className : "cloud"} data-chosen={n === chosen || undefined} x={n.x} y={n.y} width={n.w} height={n.h} />)}
       </MiniMap>
     </div>
@@ -167,11 +177,11 @@ const agentCost = (a: LineageAgent, showCost: boolean): string => `${plural(a.ap
 const Item = memo(function Item({ n, on, chosen, agent, named, showCost }: { n: Node; on: boolean; chosen: boolean; agent: string | null; named: boolean; showCost: boolean }): JSX.Element {
   const s = n.session;
   return (
-    <div data-key={n.key} className={`node ${s ? "" : "cloud"} ${on ? "on" : ""} ${chosen ? "chosen" : ""}`} style={{ left: n.x, top: n.y, width: n.w, height: n.h }}>
+    <div data-key={n.key} data-live={s ? STATE[s.live].className : undefined} className={`node ${s ? "" : "cloud"} ${on ? "on" : ""} ${chosen ? "chosen" : ""}`} style={{ left: n.x, top: n.y, width: n.w, height: n.h }}>
       {s ? (
         <a {...sessionLink(s.sessionId)} onClick={undefined} className="main" aria-current={chosen || undefined}>
           <b data-morph="title">{n.name}</b>
-          <State of={s}>{`, ${relative(s.lastActivityAt)}${showCost && s.rollup.costUsd !== null ? `, ${usd(s.rollup.costUsd)}` : ""}`}</State>
+          <State of={s}>{`, ${relative(s.lastActivityAt)}${showCost && s.rollup.costUsd !== null ? `, ${usd(s.rollup.costUsd)}` : ""}${n.from ? `, ${n.from}` : ""}`}</State>
         </a>
       ) : <button className="main"><b>{n.name}</b><span className="mute small">{`Project in the cloud, ${plural(n.count, "session")} here`}</span></button>}
       {s && s.agents.length > 0 && <Agents s={s} chosen={agent} named={named} showCost={showCost} />}
@@ -209,8 +219,11 @@ function Details({ canvas, n, agent, from, named, onList, onPick }: { canvas: Ca
     let dot: HTMLElement | null | undefined;
     return canvas.onPaint((c, view) => {
       // Its limits come from the size of the canvas.
-      if (measured !== (measured = `${view.w} ${view.h}`)) size = { w: el.offsetWidth, h: el.offsetHeight };
-      const room = { x: 8, y: 8, w: view.w - 16, h: view.h - BAR - 16 };
+      if (measured !== (measured = `${view.w} ${view.h}`)) {
+        el.style.maxWidth = `${view.w - MARKS - 16}px`;
+        size = { w: el.offsetWidth, h: el.offsetHeight };
+      }
+      const room = { x: MARKS + 8, y: 8, w: view.w - MARKS - 16, h: view.h - BAR - 16 };
       const seen = (b: Box): Box | null => overlap({ x: b.x * c.z + c.x, y: b.y * c.z + c.y, w: b.w * c.z, h: b.h * c.z }, { x: 0, y: 0, ...view });
       const spot = seen(n);
       el.style.visibility = spot ? "" : "hidden";
@@ -231,6 +244,7 @@ function Details({ canvas, n, agent, from, named, onList, onPick }: { canvas: Ca
       {agent ? <p className="mute small">{`Agent of ${n.name}. ${agentCost(agent, showCost)}${agent.lastActivityAt ? `, ${relative(agent.lastActivityAt)}` : ""}.`}</p>
         : s ? <State of={s}>{`, ${relative(s.lastActivityAt)}${showCost && s.rollup.costUsd !== null ? `, ${usd(s.rollup.costUsd)} with its agents` : ""}`}</State>
           : <p className="mute small">{`A project in the cloud, which has no transcript here. It started ${plural(n.count, "session")} on this computer.`}</p>}
+      {!agent && n.from && <p className="small">{`Started by ${n.from}, a project in the cloud.`}</p>}
       {!agent && s?.startedAt && <p className="mute small">{`Started ${dayTime(s.startedAt)}`}</p>}
       {!agent && from && <p className="small">{"Started by "}<button className="link" onClick={() => onPick(from)}>{from.name}</button></p>}
       {s && (
