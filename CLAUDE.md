@@ -9,11 +9,18 @@ table, subagent hierarchy, live status, timeline, and token/context stats.
 - [`docs/design.md`](docs/design.md) — the design. §1 is measured facts about the
   on-disk format, §5 pins the metric definitions.
 
-## Status: scoping closed — do not implement until Yi says go
+## Status: built and in daily use
 
-Scoping answers are recorded in `docs/design.md` §9. M1 is fully specified in §8.
-Two follow-ups are deliberately deferred until after M1 (multica issue titles, multica
-group collapse) — do not pre-solve them.
+One server, two interfaces. `/next` (`src/next`) is the newer one, where new work goes;
+`docs/design.md` §13 describes it and its own index. `/` (`src/web`) is the classic one and
+stays until Yi decides otherwise. §8 lists what is open.
+
+## Merging
+
+- **Yi asked for the feature or fix:** merge your own PR once the type check, the tests and
+  any pre-commit hooks pass, `self-check-changes` has nothing left open, and you are
+  confident in it. Then tell Yi what changed.
+- **It was your own idea:** open the PR and ask Yi to review it. Do not merge it yourself.
 
 ## Non-negotiables
 
@@ -28,15 +35,16 @@ group collapse) — do not pre-solve them.
   variants; the failure mode of this tool is confidently reporting wrong numbers.
 - **This ships to other users.** No hardcoded paths, no `multica` branch in core code,
   zero-config must produce a usable table. Workflow-specific behavior goes in
-  `config.example.json`. External tools (e.g. the `multica` CLI) are optional enrichers
-  that fail silently when absent.
+  `config.example.json`.
 - **`multica` sessions are first-class**, not noise — they are 98% of the corpus and
-  real usage to monitor. Count user turns by `promptSource` being *present*
-  (`typed` | `slash` | `sdk`); filtering to `typed` reports 0 turns for all of them.
+  real usage to monitor. Count `sdk` prompts as user turns, as well as `typed` and
+  `slash`; filtering to `typed` reports 0 turns for all of them. Automatic messages are
+  not turns (`docs/design.md` §5).
   See `docs/HANDOFF.md` § "The multica problem".
 
 ## Stack
 
-TypeScript end to end. Node 24 + Hono, SQLite via `better-sqlite3`, Vite + React +
-TanStack Table, Recharts for charts, hand-rolled SVG for the timeline, chokidar to watch.
+TypeScript end to end. Node 22 or later + Hono, SQLite via `better-sqlite3`, Vite + React.
+Lists, charts and the timeline are hand-rolled, with no table or chart library. Changes are
+found by polling; do not add a recursive file watcher (see the traps in `docs/HANDOFF.md`).
 No `bun` on this machine. `tsx` needs `.mts` for top-level `await`.
