@@ -224,6 +224,17 @@ describe("the API", () => {
     expect(spend.tools).toMatchObject([{ name: "Read", calls: 1 }]);
   });
 
+  it("limits the spend to one session or one agent", async () => {
+    sync(shop().path, "s1");
+    sync(shop("s2").path, "s2");
+    const all = await get<SpendResponse>("/api/next/spend?from=1");
+    const one = await get<SpendResponse>("/api/next/spend?session=s2");
+    expect([all.calls, one.calls]).toEqual([8, 4]);
+    expect(one.sessions.map((x) => x.sessionId)).toEqual(["s2"]);
+    expect(one.tools).toMatchObject([{ name: "Read", calls: 1 }]);
+    expect((await get<SpendResponse>("/api/next/spend?session=s2&agent=none")).calls).toBe(0);
+  });
+
   it("sums up each session for the list, in step with the spend page", async () => {
     copyFileSync(shop().path, path("fork"));
     sync(path("s1"), "s1");

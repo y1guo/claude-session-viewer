@@ -333,7 +333,8 @@ export function createDeepRoutes(index: DB, deep: Deep): Hono {
   app.get("/api/next/spend", (c) => {
     const cfg = loadConfig();
     if (cfg.showCost === false) return c.json({ error: "Costs are switched off in the configuration." }, 404);
-    return c.json(spendOf(deep.db()!, index, cfg, Number(c.req.query("from")) || 0, Number(c.req.query("to")) || Date.now()) satisfies SpendResponse);
+    const session = c.req.query("session");
+    return c.json(spendOf(deep.db()!, index, cfg, Number(c.req.query("from")) || 0, Number(c.req.query("to")) || Date.now(), session ? { session, agent: c.req.query("agent") } : undefined) satisfies SpendResponse);
   });
 
   /** What was in the context before anyone said a word, and whether it was ever used. */

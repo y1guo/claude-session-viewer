@@ -199,6 +199,8 @@ function titled(r: SessionRecord, ctx: RowContext): string {
   );
 }
 
+interface UsageRow { agent_id: string | null; model: string; effort: string | null; fast: number; calls: number; cost: number | null }
+
 export function createRoutes(db: DB): Hono {
   const app = new Hono();
 
@@ -451,12 +453,13 @@ export function createRoutes(db: DB): Hono {
                 SUM(CASE WHEN ts > 0 THEN cost_usd END) AS cost
          FROM request WHERE session_id = ?
          GROUP BY agent_id, model, effort, fast ORDER BY calls DESC`,
-      )
-      .all(id) as { agent_id: string | null; model: string; effort: string | null; fast: number; calls: number; cost: number | null }[];
+      );
+    const usageOf = (session: string): UsageRow[] => usageRows.all(session) as UsageRow[];
+    const toUsage = (u: UsageRow): ModelUsage => ({ model: u.model, effort: u.effort, fast: u.fast === 1, apiCalls: u.calls, costUsd: u.cost });
     const usageBy = new Map<string | null, ModelUsage[]>();
-    for (const u of usageRows) {
+    for (const u of usageOf(id)) {
       const list = usageBy.get(u.agent_id) ?? [];
-      list.push({ model: u.model, effort: u.effort, fast: u.fast === 1, apiCalls: u.calls, costUsd: u.cost });
+      list.push(toUsage(u));
       usageBy.set(u.agent_id, list);
     }
 
@@ -492,7 +495,7 @@ export function createRoutes(db: DB): Hono {
       errors,
       contextLimit: session.contextLimit,
       parent: parent ? toRow(parent, ctx) : null,
-      children: children.map((r) => toRow(r, ctx)),
+      children: children.map((r) => ({ ...toRow(r, ctx), usage: usageOf(r.session_id).map(toUsage) })),
     };
     return c.json(body);
   });

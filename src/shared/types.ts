@@ -95,7 +95,7 @@ export interface SessionDetailResponse {
   contextLimit: number;
   /** The session that started this one, and the ones it started (design §12). */
   parent: SessionRow | null;
-  children: SessionRow[];
+  children: (SessionRow & { /** With its agents. */ usage: ModelUsage[] })[];
 }
 
 export interface SessionsResponse {

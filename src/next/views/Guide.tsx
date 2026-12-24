@@ -41,7 +41,7 @@ export function Guide(): JSX.Element {
         </section>
         <section>
           <h2>The numbers in a replay</h2>
-          <Defs of={[...Object.values(CALL), ["First to last call", "The time between them, pauses included."], ["Agents", "Helpers that a session started inside itself. Each has a transcript and a replay of its own."]]} />
+          <Defs of={[...Object.values(CALL), ["First to last call", "The time between them, pauses included."], ["Agents", "Helpers that a session started inside itself. Each has a transcript and a replay of its own."], ["Models and efforts", "Under a session's title: what it and its agents ran as, with the cost of each model and of each effort. Further down, the same for every agent and for each session it started."]]} />
         </section>
         <section>
           <h2>The colors</h2>

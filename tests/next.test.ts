@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { LineageAgent, LineageSession } from "../src/shared/types.js";
+import type { LineageAgent, LineageSession, ModelUsage } from "../src/shared/types.js";
 import { beside, fit, hold, zoomAt, type Camera } from "../src/next/camera.js";
 import { layout } from "../src/next/layout.js";
+import { totals } from "../src/next/Ran.js";
 import { place } from "../src/next/place.js";
 
 const row = (sessionId: string, over: Partial<LineageSession> = {}): LineageSession =>
@@ -124,5 +125,14 @@ describe("an opened list", () => {
       expect(height).toBeGreaterThanOrEqual(Math.min(count * 40 + 8, 120, screen - 16));
       expect(row >= 0 && row + 40 <= height).toBe(true);
     }
+  });
+});
+
+describe("the models of a session", () => {
+  const use = (model: string, effort: string | null, apiCalls: number, costUsd: number | null): ModelUsage => ({ model, effort, fast: false, apiCalls, costUsd });
+
+  it("adds up each model and effort once, the dearest first and those without a price last", () => {
+    const list = totals([use("a", "high", 3, 2), use("a", "low", 1, 0.5)], [{ usage: [use("a", "low", 4, 4)] }, { usage: [use("a", "low", 1, null), use("b", null, 9, null)] }]);
+    expect(list.map((t) => [t.use.model, t.use.effort, t.calls, t.cost, t.itself, t.agents])).toEqual([["a", "low", 6, 4.5, true, 2], ["a", "high", 3, 2, true, 0], ["b", null, 9, null, false, 1]]);
   });
 });
