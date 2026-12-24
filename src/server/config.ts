@@ -61,6 +61,7 @@ export const DEFAULT_CONTEXT_LIMITS: Record<string, number> = {
   "claude-opus-4-6": 1_000_000,
   "claude-sonnet-5": 1_000_000,
   "claude-sonnet-4-6": 1_000_000,
+  "claude-haiku-5-5": 1_000_000,
   "claude-haiku-4-5": 200_000,
   default: 200_000,
 };

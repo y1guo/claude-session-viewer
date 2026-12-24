@@ -7,6 +7,7 @@ describe("contextLimitFor", () => {
     // A zero-config install must report a correct context %, not peg every 1M model at 100%.
     expect(contextLimitFor("claude-opus-5", defaultConfig)).toBe(1_000_000);
     expect(contextLimitFor("claude-sonnet-5", defaultConfig)).toBe(1_000_000);
+    expect(contextLimitFor("claude-haiku-5-5", defaultConfig)).toBe(1_000_000);
     expect(contextLimitFor("claude-haiku-4-5", defaultConfig)).toBe(200_000);
   });
 
