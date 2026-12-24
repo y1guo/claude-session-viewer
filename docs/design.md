@@ -1170,6 +1170,11 @@ than 1% past the scale gets a taller row at the same scale, with a dashed line a
 What a tool result cost to carry is its tokens at the cache-read price of every later call,
 up to the next compaction or the end of the range that is shown.
 
+A session's page tells the same for one session: `/api/next/spend?session=…` takes the calls of the
+session and its agents, and `&agent=…` those of one agent. Its models and efforts come from the
+first index (`usage` in `/api/sessions/:id`). Sessions it started are listed with their own totals
+and are never part of the session's amounts.
+
 ### 13.4 How it stays fast
 
 - Only offsets are stored; text is read from the transcript when it is asked for.

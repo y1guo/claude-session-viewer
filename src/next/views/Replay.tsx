@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ContextPart, ContextResponse, DeepCall, DeepEvent, DeepTool, ReplayResponse } from "../../shared/deep.js";
+import type { ContextPart, ContextResponse, DeepCall, DeepEvent, DeepTool, ReplayResponse, SpendResponse } from "../../shared/deep.js";
 import type { AgentRow, SessionDetailResponse } from "../../shared/types.js";
 import { originOf } from "../../web/ui.js";
 import { Choice } from "../Choice.js";
@@ -8,7 +8,9 @@ import { CALL } from "../glossary.js";
 import { dayTime, exact, LAYER, modelName, moment, plural, REBUILD, span, sum, tokens, toolName, usd } from "../format.js";
 import { Landscape, useWidth } from "../Landscape.js";
 import { go, sessionUrl, setParams, urlOf } from "../route.js";
+import { Ran, RanAs } from "../Ran.js";
 import { CauseStrip, Empty, Fact, linkTo, Loading, pct, Problem, replayPath, SourceButton, State, Swatch } from "../ui.js";
+import { Causes, Heavy, shownSpend, spendSource, Tools, unpriced } from "./Spend.js";
 
 
 export function SessionHead({ id, agent, records, aside }: { id: string; agent: string | null; records: boolean; aside?: React.ReactNode }): JSX.Element {
@@ -60,6 +62,7 @@ export function SessionHead({ id, agent, records, aside }: { id: string; agent: 
           <span className="small mute">{showCost ? "Open the list to see what each one cost" : plural(detail.agents.length, "agent")}</span>
         </div>
       )}
+      {detail && session === detail.session && <Ran detail={detail} agent={agent} />}
     </>
   );
 }
@@ -201,6 +204,7 @@ function Scope({ id, agent, data, fresh, asked }: { id: string; agent: string | 
         <Inside file={file.id} call={call} layer={layer} playing={playing} />
       </div>
       {!agent && <Agents id={id} calls={calls} at={at} />}
+      <Money id={id} agent={agent} />
     </>
   );
 }
@@ -268,6 +272,7 @@ function Agents({ id, calls, at }: { id: string; calls: DeepCall[]; at: number }
           <ul>
             <li className="self">
               <span className="name">The session itself</span>
+              <RanAs usage={detail!.usage} />
               <span className="track"><i style={{ left: 0, width: "100%" }} /></span>
               <span className="num">{plural(calls.length, "call")}</span>
               {showCost && <span className="num cost">{usd(detail!.session.costUsd)}</span>}
@@ -276,6 +281,7 @@ function Agents({ id, calls, at }: { id: string; calls: DeepCall[]; at: number }
               <li key={a.agentId}>
                 <a className={at >= from && at <= to ? "on" : ""} {...linkTo(sessionUrl(id, { agent: a.agentId }))}>
                   <span className="name">{agentName(a)}</span>
+                  <RanAs usage={a.usage} />
                   <span className="track"><i style={{ left: `${(from / calls.length) * 100}%`, width: `max(6px, ${((to - from) / calls.length) * 100}%)` }} /></span>
                   <span className="num mute">{plural(a.apiCalls, "call")}</span>
                   {showCost && <span className="num cost">{usd(a.costUsd)}</span>}
@@ -289,9 +295,46 @@ function Agents({ id, calls, at }: { id: string; calls: DeepCall[]; at: number }
       {children.length > 0 && (
         <div className="children">
           <h2>{`It started ${plural(children.length, "other session")}`}</h2>
-          <ul className="chips">{children.map((c) => <li key={c.sessionId}><a {...linkTo(sessionUrl(c.sessionId))}><State of={c}>. {c.title}</State></a></li>)}</ul>
+          <p>Each with its own agents. They are not part of the amounts on this page.</p>
+          <ul>
+            {children.map((c) => (
+              <li key={c.sessionId}>
+                <a {...linkTo(sessionUrl(c.sessionId))}>
+                  <span className="name">{c.title}</span>
+                  <RanAs usage={c.usage} />
+                  <State of={c} />
+                  <span className="num mute">{plural(c.rollup.apiCalls, "call")}</span>
+                  {showCost && <span className="num cost">{usd(c.rollup.costUsd)}</span>}
+                </a>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
+    </section>
+  );
+}
+
+/** What the money of this session went to, as the Spend page tells it for all of them. */
+function Money({ id, agent }: { id: string; agent: string | null }): JSX.Element | null {
+  const { showCost, plain } = useApp();
+  const detail = useApi<SessionDetailResponse>(`sessions/${id}`, true).data;
+  const answer = useApi<SpendResponse>(showCost ? `next/spend?${new URLSearchParams({ session: id, ...(agent ? { agent } : {}) })}` : null);
+  const d = useMemo(() => shownSpend(answer.data, plain), [answer.data, plain]);
+  if (!d && answer.error) return <Problem text={answer.error} retry={answer.retry} />;
+  if (!d || !sum(d.total)) return null;
+  const names = new Map(detail?.session.sessionId === id ? detail.agents.map((a) => [a.agentId, agentName(a)]) : []);
+  const all = !agent && names.size > 0;
+  return (
+    <section className="money">
+      <header className="boxhead">
+        <h2>{`${usd(sum(d.total))}, and what it went to`}</h2>
+        <SourceButton source={() => spendSource(plain)} />
+      </header>
+      {(all || d.unpriced > 0) && <p>{[all && "The session with its agents.", d.unpriced > 0 && unpriced(d.unpriced)].filter(Boolean).join(" ")}</p>}
+      <Causes cost={d.total} />
+      <Tools d={d} />
+      <Heavy d={d} where={(a) => (a ? names.get(a) ?? "An agent" : "The session itself")} />
     </section>
   );
 }

@@ -10,7 +10,9 @@ import { Ranges, rangeStart } from "./MapView.js";
 
 const share = (n: number, of: number): string => `${Math.round((n / Math.max(of, 1e-9)) * 100)}%`;
 
-const source = (plain: boolean): Source => ({
+export const unpriced = (calls: number): string => `${plural(calls, "call")} used a model without a known price and ${calls === 1 ? "is" : "are"} left out.`;
+
+export const spendSource = (plain: boolean): Source => ({
   title: "What the money went to",
   figures: [
     { tag: "Recorded", name: "Tokens", how: "The usage the API returned with each reply. A reply written over several lines, or copied into another transcript, is counted once." },
@@ -21,6 +23,12 @@ const source = (plain: boolean): Source => ({
   ],
 });
 
+/** Without interpretations, what was paid again for a lost cache is not told apart. */
+export function shownSpend(r: SpendResponse | null, plain: boolean): SpendResponse | null {
+  const flat = <T extends { cost: CauseSplit }>(x: T): T => ({ ...x, cost: plainSplit(x.cost) });
+  return r && plain ? { ...r, total: plainSplit(r.total), days: r.days.map(flat) } : r;
+}
+
 export function Spend({ params }: { params: URLSearchParams }): JSX.Element {
   const { showCost, plain } = useApp();
   const range = params.get("range") ?? "7";
@@ -28,11 +36,7 @@ export function Spend({ params }: { params: URLSearchParams }): JSX.Element {
   const bounds = (): string => (day ? `from=${day}&to=${new Date(day).setHours(24, 0, 0, 0) - 1}` : `from=${rangeStart(range)}`);
   const answer = useApi<SpendResponse>(showCost ? `spend/${day ?? range}` : null, true, () => `next/spend?${bounds()}`);
   const setup = useApi<SetupResponse>(showCost && !day ? `setup/${range}` : null, true, () => `next/setup?from=${rangeStart(range)}`).data;
-  const d = useMemo((): SpendResponse | null => {
-    const r = answer.data;
-    const flat = <T extends { cost: CauseSplit }>(x: T): T => ({ ...x, cost: plainSplit(x.cost) });
-    return r && plain ? { ...r, total: plainSplit(r.total), days: r.days.map(flat) } : r;
-  }, [answer.data, plain]);
+  const d = useMemo(() => shownSpend(answer.data, plain), [answer.data, plain]);
   if (!showCost) return <Empty>Costs are switched off in the configuration, so there is nothing to show here.</Empty>;
   const total = d ? sum(d.total) : 0;
   const top = d ? CAUSES.map((k, i) => [k, d.total[i]!] as const).sort((a, b) => b[1] - a[1])[0]! : null;
@@ -45,10 +49,10 @@ export function Spend({ params }: { params: URLSearchParams }): JSX.Element {
         aside={<>
           {d && <Fact name="Calls" tip={CALL.call[1]}>{exact(d.calls)}</Fact>}
           {d && d.calls > 0 && <Fact name="A call" tip="What one call cost on average.">{usd(total / d.calls)}</Fact>}
-          <SourceButton source={() => source(plain)} />
+          <SourceButton source={() => spendSource(plain)} />
         </>}
       >
-        At API list prices. A subscription is not billed this way.{d?.unpriced ? ` ${plural(d.unpriced, "call")} used a model without a known price and ${d.unpriced === 1 ? "is" : "are"} left out.` : ""}
+        At API list prices. A subscription is not billed this way.{d?.unpriced ? ` ${unpriced(d.unpriced)}` : ""}
       </Head>
       <div className="filters">
         <Ranges value={day ? "" : range} fallback="7" />
@@ -73,7 +77,7 @@ export function Spend({ params }: { params: URLSearchParams }): JSX.Element {
   );
 }
 
-function Causes({ cost }: { cost: CauseSplit }): JSX.Element {
+export function Causes({ cost }: { cost: CauseSplit }): JSX.Element {
   const { plain } = useApp();
   const total = sum(cost);
   return (
@@ -202,7 +206,8 @@ function Models({ d }: { d: SpendResponse }): JSX.Element {
   );
 }
 
-function Tools({ d }: { d: SpendResponse }): JSX.Element {
+export function Tools({ d }: { d: SpendResponse }): JSX.Element | null {
+  if (!d.tools.length) return null;
   return (
     <section className="sec">
       <h2>By tool</h2>
@@ -219,7 +224,8 @@ function Tools({ d }: { d: SpendResponse }): JSX.Element {
   );
 }
 
-function Heavy({ d }: { d: SpendResponse }): JSX.Element | null {
+/** `where` names the transcript, for a page that is about one session. */
+export function Heavy({ d, where }: { d: SpendResponse; where?: (agentId: string | null) => string }): JSX.Element | null {
   const { byId } = useApp();
   const [all, setAll] = useState(false);
   if (!d.results.length) return null;
@@ -229,12 +235,12 @@ function Heavy({ d }: { d: SpendResponse }): JSX.Element | null {
       <p>A long result is read again by every call after it, until the conversation is compacted.</p>
       <div className="wide">
         <table>
-          <thead><tr><th>Result</th><th>Session</th><th>Tokens</th><th data-tip="How many later calls had this result in their context.">Read again</th><th data-tip="What reading it again in those calls cost. An estimate by length.">Cost</th></tr></thead>
+          <thead><tr><th>Result</th><th>{where ? "In" : "Session"}</th><th>Tokens</th><th data-tip="How many later calls had this result in their context.">Read again</th><th data-tip="What reading it again in those calls cost. An estimate by length.">Cost</th></tr></thead>
           <tbody>
             {d.results.slice(0, all ? 60 : 8).map((r) => (
               <tr key={`${r.sessionId}${r.agentId}${r.seq}${r.label}${r.cost}`}>
                 <th scope="row"><a {...linkTo(sessionUrl(r.sessionId, { agent: r.agentId, call: r.seq + 1 }))}>{r.name}{r.label ? `: ${r.label}` : ""}</a></th>
-                <td className="t">{byId.get(r.sessionId)?.title ?? ""}{r.agentId ? ", in an agent" : ""}</td><td>{tokens(r.tokens)}</td><td>{plural(r.carried, "time")}</td><td>{usd(r.cost)}</td>
+                <td className="t">{where ? where(r.agentId) : <>{byId.get(r.sessionId)?.title ?? ""}{r.agentId ? ", in an agent" : ""}</>}</td><td>{tokens(r.tokens)}</td><td>{plural(r.carried, "time")}</td><td>{usd(r.cost)}</td>
               </tr>
             ))}
           </tbody>
