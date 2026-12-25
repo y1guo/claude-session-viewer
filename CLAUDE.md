@@ -35,7 +35,9 @@ stays until Yi decides otherwise. §8 lists what is open.
   variants; the failure mode of this tool is confidently reporting wrong numbers.
 - **This ships to other users.** No hardcoded paths, no `multica` branch in core code,
   zero-config must produce a usable table. Workflow-specific behavior goes in
-  `config.example.json`.
+  `config.example.json`. External tools are optional enrichers that fail silently when
+  absent. Use only an app's official CLI or API (e.g. the `multica` CLI), and only when
+  necessary. Never read another app's files, logs, config or database directly.
 - **`multica` sessions are first-class**, not noise — they are 98% of the corpus and
   real usage to monitor. Count `sdk` prompts as user turns, as well as `typed` and
   `slash`; filtering to `typed` reports 0 turns for all of them. Automatic messages are
