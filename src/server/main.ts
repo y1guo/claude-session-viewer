@@ -11,6 +11,7 @@ import { syncDesktopTitles } from "./desktop.js";
 import { enrichTitles } from "./enrich.js";
 import { indexOnce, indexSessions } from "./indexer.js";
 import { readLiveSessions } from "./live.js";
+import { syncClaudeNames } from "./names.js";
 import { dbPath } from "./paths.js";
 import { createRoutes } from "./routes.js";
 
@@ -25,6 +26,15 @@ const db = openDb(dbPath());
 const first = indexOnce(db, cfg);
 syncDesktopTitles(db);
 console.log(`indexed ${first.scanned} transcripts (${first.parsed} parsed, ${first.removed} pruned) in ${first.ms}ms`);
+
+/** Names only change what is shown, so a failure waits for the next sweep. */
+function nameOpenSessions(): void {
+  syncClaudeNames(db)
+    .then((updated) => {
+      if (updated > 0) broadcast("reindexed", { scope: "names", updated });
+    })
+    .catch((err: unknown) => console.error("session names failed:", err));
+}
 
 // Title enrichment is opt-in and best-effort; failures are never fatal.
 // A pass can outrun its interval (200 candidates x 5s timeout / 4 workers), so passes
@@ -57,6 +67,7 @@ function broadcast(event: string, data: unknown): void {
   for (const c of clients) c.send(event, data);
 }
 
+nameOpenSessions();
 runEnrichment();
 setInterval(runEnrichment, ENRICH_MS).unref();
 
@@ -79,6 +90,7 @@ setInterval(() => {
   try {
     const r = indexOnce(db, loadConfig());
     const retitled = syncDesktopTitles(db);
+    nameOpenSessions();
     if (r.parsed > 0 || r.removed > 0 || retitled > 0) {
       broadcast("reindexed", { scope: "full", parsed: r.parsed, removed: r.removed, ms: r.ms });
     }

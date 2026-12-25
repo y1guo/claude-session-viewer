@@ -397,15 +397,28 @@ describe("boilerplate detection", () => {
     expect(boilerplate.has("Task 3")).toBe(false);
   });
 
-  it("keeps enriched and desktop titles when a schema change rebuilds the index", () => {
+  it("drops a saved name that repeated the generated title once that title changes", () => {
+    const sessionId = "sess-named";
+    const path = join(projectDir(), `${sessionId}.jsonl`);
+    const read = (): unknown => db.prepare("SELECT ai_title AS a, claude_name AS n FROM session WHERE session_id = ?").get(sessionId);
+    const titled = (aiTitle: string): string => line({ type: "ai-title", sessionId, aiTitle });
+    writeFileSync(path, line(userTurn(sessionId, "2026-09-01T10:00:00.000Z", "hello")) + titled("First"));
+    indexOnce(db, defaultConfig);
+    db.prepare("UPDATE session SET claude_name = 'First'").run();
+    appendFileSync(path, titled("Second"));
+    indexOnce(db, defaultConfig);
+    expect(read()).toEqual({ a: "Second", n: null });
+  });
+
+  it("keeps titles from outside the transcripts when a schema change rebuilds the index", () => {
     const sessionId = "sess-enriched";
     writeFileSync(join(projectDir(), `${sessionId}.jsonl`), line(userTurn(sessionId, "2026-09-01T10:00:00.000Z", "hello")));
     indexOnce(db, defaultConfig);
-    db.prepare("UPDATE session SET enriched_title = 'ABC-1 · Real title', enrich_key = 'k', enrich_attempted_at = 5, desktop_title = 'App title'").run();
+    db.prepare("UPDATE session SET enriched_title = 'ABC-1 · Real title', enrich_key = 'k', enrich_attempted_at = 5, desktop_title = 'App title', claude_name = 'Name'").run();
     db.pragma("user_version = 1");
     db.close();
     db = openDb(join(root, "index.db"));
     indexOnce(db, defaultConfig);
-    expect(db.prepare("SELECT enriched_title AS e, desktop_title AS d FROM session WHERE session_id = ?").get(sessionId)).toEqual({ e: "ABC-1 · Real title", d: "App title" });
+    expect(db.prepare("SELECT enriched_title AS e, desktop_title AS d, claude_name AS n FROM session WHERE session_id = ?").get(sessionId)).toEqual({ e: "ABC-1 · Real title", d: "App title", n: "Name" });
   });
 });

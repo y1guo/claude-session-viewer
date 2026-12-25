@@ -4,10 +4,10 @@ import type { DB } from "./db.js";
 import { desktopSessionsDir } from "./paths.js";
 
 /**
- * Titles from the Claude desktop app.
+ * Titles from the Claude desktop app, for sessions that `claude agents --json` never named
+ * (names.ts): it lists only open ones, and nothing official gives the title of a closed one.
  *
- * The app names its sessions but often keeps the name to itself: project threads have no
- * title record in their transcript at all. The names are in one small JSON file per
+ * Project threads have no title record in their transcript at all. The names are in one small JSON file per
  * session, in the app's own folder. Only the session id and the title are taken from it,
  * and the folder is only ever read. Without the app there is no folder and no titles.
  */
@@ -56,7 +56,12 @@ export function syncDesktopTitles(db: DB, dir: string = desktopSessionsDir()): n
       // Half-written or just deleted: the title we already have stays.
     }
   }
-  const update = db.prepare("UPDATE session SET desktop_title = ? WHERE session_id = ? AND desktop_title IS NOT ?");
+  // A changed title is a rename, so it replaces a saved name too. If the session is open, the
+  // command soon gives the new one.
+  const update = db.prepare(
+    `UPDATE session SET claude_name = CASE WHEN desktop_title IS NULL THEN claude_name END, desktop_title = ?
+     WHERE session_id = ? AND desktop_title IS NOT ?`,
+  );
   let changed = 0;
   db.transaction(() => {
     for (const [sessionId, title] of titles) changed += update.run(title, sessionId, title).changes;

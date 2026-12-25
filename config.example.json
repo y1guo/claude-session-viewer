@@ -2,7 +2,7 @@
   "$comment": [
     "Copy to ~/.config/claude-session-viewer/config.json and edit. Every field is optional:",
     "with no config file at all the viewer derives project groups from paths and titles from",
-    "each session's own transcript or the Claude desktop app. Nothing here is required for the app to work."
+    "each session's own transcript, the `claude` command or the Claude desktop app. Nothing here is required for the app to work."
   ],
 
   "port": 7788,

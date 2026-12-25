@@ -190,6 +190,7 @@ for symlinking. I'd still push back — but it is workable.
 ```
   ~/.claude/projects/**.jsonl ─┐
   ~/.claude/sessions/*.json  ──┤
+  claude agents --json       ──┤
   desktop app session titles ──┼─▶  Indexer  ──▶  SQLite (~/.local/state/claude-session-viewer/index.db)
   2s live poll / 30s sweep ────┘   (tail-parse)         │
                                                         ▼
@@ -291,6 +292,7 @@ CREATE TABLE session (
   entrypoint       TEXT,
   ai_title         TEXT,
   custom_title     TEXT,
+  claude_name      TEXT, -- names.ts
   desktop_title    TEXT,
   first_prompt     TEXT,
   intro_prompt     TEXT,
@@ -440,7 +442,7 @@ exposes an **enricher** contract:
 
 Rules the implementation must hold to:
 
-- **Disabled by default.** A fresh install runs zero subprocesses and makes zero network
+- **Disabled by default.** A fresh install runs no enricher and makes zero network
   calls. Enabling one is a deliberate edit by the user, who thereby accepts that the
   named command may reach the network (§7).
 - **Absent binary is not an error.** If the command is missing, times out, or exits
@@ -500,17 +502,21 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
   sessions the split was 5,991 without / 399 `sdk` / 12 `typed`. **Filtering to
   `typed` only would report 0 turns for every `multica` session** — the single easiest
   way to make this tool silently wrong.
-- **Title** — first hit in this ladder. Only rungs 3 and 5 involve config, so the core
+- **Title** — first hit in this ladder. Only rungs 4 and 6 involve config, so the core
   carries no knowledge of any particular workflow (see §1.6, §4.4):
   1. The name you gave the session, if any (`custom-title` record).
-  2. The title the Claude desktop app shows, if the app knows the session. Project threads
-     have no title record in their transcript, so this is read from the app's own folder
-     (`claude-code-sessions/**/local_*.json`: session id and title only, read-only).
-  3. **Enricher result**, if an enabled enricher matched and resolved one (§4.4). *(as
+  2. The name `claude agents --json` gave the session, the supported way to read it. The command
+     lists only open sessions, so every sweep saves their names. Placeholders such as `my-app-3f`
+     do not count, nor does a repeat of the generated title (rung 5).
+  3. The title the Claude desktop app shows, for sessions the command never named. Project
+     threads have no title record in their transcript, so this is read from the app's own folder
+     (`claude-code-sessions/**/local_*.json`: session id and title only, read-only). A title that
+     changes there replaces the saved name: it was renamed, perhaps while closed.
+  4. **Enricher result**, if an enabled enricher matched and resolved one (§4.4). *(as
      built: an explicitly configured tracker title outranks a generated one.)*
-  4. `ai-title` record, if any. Here and in rung 2, the app's stock name "Local session (from
+  5. `ai-title` record, if any. Here and in rungs 2 and 3, the app's stock name "Local session (from
      a project)" does not count as a title.
-  5. First user-turn prompt (as defined above), skipping **learned boilerplate** — lines that open many
+  6. First user-turn prompt (as defined above), skipping **learned boilerplate** — lines that open many
      different sessions carry no identity, so they are detected from the corpus itself and
      skipped (`boilerplate` table). A configured `extract` pattern wins if one matches. A
      prompt that arrived inside an agent's relay or wake markup is unwrapped first, so the
@@ -518,11 +524,11 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
      message cited with it. If this prompt yields nothing, the session's opening
      message is tried the same way. In a session a coordinator started, that opening message
      goes first: the first prompt there is only a later follow-up.
-  6. `pr-link` record → `{prRepository}#{prNumber}`.
-  7. Last meaningful path segment of `cwd` (the task/workdir id).
-  8. Short session ID.
+  7. `pr-link` record → `{prRepository}#{prNumber}`.
+  8. Last meaningful path segment of `cwd` (the task/workdir id).
+  9. Short session ID.
 
-  Every rung but 3 works with no configuration at all. A user with no config file gets
+  Every rung but 4 works with no configuration at all. A user with no config file gets
   a sensible title for every session; a user with one gets a better title for the
   families they care about.
 - **API calls** = distinct `message.id`, excluding `<synthetic>` records. Claude Code writes
@@ -662,7 +668,8 @@ rows for files that vanish).
 - **Zero outbound network calls in the default configuration.** The only escape hatch is
   an enricher (§4.4), which is disabled by default and runs a command the user chose and
   wrote down themselves. Enabling one is informed consent that *that* command may reach
-  the network; the viewer itself still opens no sockets outbound. Enricher subprocesses
+  the network; the viewer itself still opens no sockets outbound. `claude agents --json`, which
+  every sweep runs, was checked to work with the network denied. Enricher subprocesses
   get a timeout, their failures are swallowed, and their arguments are built from regex
   captures — never by interpolating raw transcript text into a shell (**no shell: spawn
   argv directly**).
@@ -1071,7 +1078,7 @@ to a session, and within-session hits become ticks on the timeline (§10.9 S3).
 ### 11.5 Risks
 
 - **580k rows and a new table mean another `SCHEMA_VERSION` bump**, which
-  re-indexes everything once. Enriched and desktop titles survive it.
+  re-indexes everything once. Titles from outside the transcripts survive it.
 - **Offsets rot if a transcript is ever rewritten** rather than appended. §1 observed only
   appends, but the indexer must verify: if a file's size shrank or its prefix hash changed,
   drop and re-scan its messages rather than trusting stored offsets.

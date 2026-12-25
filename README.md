@@ -18,8 +18,8 @@ npm start          # builds the UI, indexes, serves http://127.0.0.1:7788
 
 The first index reads every transcript (~35s for a 1.4 GB history); after that it only
 reads the bytes appended since the last pass, so refreshes are milliseconds. No config
-file is needed — project groups and session titles are derived from the transcripts
-and, if it is installed, the Claude desktop app.
+file is needed — project groups and session titles are derived from the transcripts,
+the `claude` command and, if it is installed, the Claude desktop app.
 
 For development, `npm run dev` runs the API and a Vite dev server with hot reload. There, the two versions run on ports of their own, 7789 and 7790, and the
 switch between them only works in the built app.
@@ -199,8 +199,8 @@ With no configuration, a session is grouped by the deepest meaningful segment of
 so a repo lands in the same group whether it was a permanent checkout or a throwaway
 agent workspace.
 
-Titles come from the first available of: the name you gave the session, the title
-the Claude desktop app shows, an enricher result, the session's own generated title, the
+Titles come from the first available of: the name you gave the session, the name
+`claude agents --json` gave it while it was open, the title the Claude desktop app shows, an enricher result, the session's own generated title, the
 message that began the session (unwrapped if another agent relayed it), a linked PR, the working directory, the session id. Prompt lines
 that open *many different sessions* are detected as boilerplate and skipped
 automatically, which keeps fleets of automated sessions from all sharing one useless
@@ -225,7 +225,7 @@ turn it into a title:
 ```
 
 Enabling one means that command runs on your machine and may reach the network — it is
-the only thing in this app that can. A missing binary, a timeout, or a non-zero exit is
+the only thing in this app meant to. A missing binary, a timeout, or a non-zero exit is
 a skipped enrichment, never an error. Commands are spawned as argv with no shell, and
 arguments come only from regex captures, never from raw transcript text. Results are
 cached per id.
@@ -247,7 +247,8 @@ cached per id.
 ## Notes
 
 - The index lives in `~/.local/state/claude-session-viewer/index.db`. Deleting it is
-  safe; it rebuilds from the transcripts and the desktop app's titles. `deep.db` beside it
+  safe; it rebuilds from the transcripts and the desktop app's titles. Only names
+  saved from `claude agents --json` wait until their session is open again. `deep.db` beside it
   belongs to `/next` and can be deleted just as safely.
 - The index mirrors the filesystem: if you delete a transcript, it leaves the viewer too.
 - It binds `127.0.0.1` only and rejects requests whose `Host` header isn't loopback, so a

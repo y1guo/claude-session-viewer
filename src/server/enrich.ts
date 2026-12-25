@@ -9,7 +9,7 @@ import type { DB } from "./db.js";
  * that issued it. An enricher extracts that id and asks a user-nominated command to
  * resolve it. Everything here is opt-in and best-effort:
  *
- *  - disabled by default, so a fresh install runs no subprocesses and makes no network
+ *  - disabled by default, so a fresh install runs no enricher and makes no network
  *    calls of any kind;
  *  - a missing binary, a timeout, or a non-zero exit is a skipped enrichment, never an
  *    error and never a blocked index;

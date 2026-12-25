@@ -10,6 +10,8 @@ export interface TitleContext {
 export interface TitleInputs {
   /** A name the person gave the session themselves (`/rename`, or the app). */
   customTitle?: string | null;
+  /** The name Claude Code's own command gave the session while it was open. */
+  claudeName?: string | null;
   /** The title the Claude desktop app shows for the session. */
   desktopTitle?: string | null;
   aiTitle: string | null;
@@ -68,6 +70,8 @@ function fromPrompt(prompt: string, cfg: Config, ctx: TitleContext): string | nu
  */
 export function titleFor(inputs: TitleInputs, cfg: Config, ctx: TitleContext = { boilerplate: new Set() }): string {
   if (inputs.customTitle) return tidy(inputs.customTitle);
+  // The command also repeats the generated title, which has its own place below.
+  if (inputs.claudeName && inputs.claudeName !== STOCK_TITLE && inputs.claudeName !== inputs.aiTitle) return tidy(inputs.claudeName);
   if (inputs.desktopTitle && inputs.desktopTitle !== STOCK_TITLE) return tidy(inputs.desktopTitle);
   if (inputs.enrichedTitle) return tidy(inputs.enrichedTitle);
   if (inputs.aiTitle && inputs.aiTitle !== STOCK_TITLE) return tidy(inputs.aiTitle);

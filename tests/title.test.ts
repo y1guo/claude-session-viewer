@@ -34,6 +34,13 @@ describe("titleFor", () => {
     expect(titleFor({ ...inputs, customTitle: "Mine" }, defaultConfig, empty)).toBe("Mine");
   });
 
+  it("puts Claude Code's own name before the desktop app's, unless it repeats the generated title", () => {
+    const inputs = { ...base, claudeName: "From the command", desktopTitle: "From the app", enrichedTitle: "ENR-1", aiTitle: "generated" };
+    expect(titleFor(inputs, defaultConfig, empty)).toBe("From the command");
+    expect(titleFor({ ...inputs, customTitle: "Mine" }, defaultConfig, empty)).toBe("Mine");
+    expect(titleFor({ ...inputs, claudeName: "generated", desktopTitle: null }, defaultConfig, empty)).toBe("ENR-1");
+  });
+
   it("names a coordinator's thread by its opening message, not a follow-up or the stock title", () => {
     const stock = "Local session (from a project)";
     const inputs = {
