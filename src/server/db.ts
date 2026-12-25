@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import type { Config } from "./config.js";
 import type { ParsedApiError, ParsedRequest } from "./parse.js";
 import { costOf } from "./pricing.js";
+import { maskIds } from "./prompt.js";
 
 export type DB = Database.Database;
 
@@ -421,6 +422,7 @@ export function recomputeAgent(db: DB, agentId: string): void {
  * Recompute the boilerplate line set: lines that open at least five different
  * sessions and at least 1% of them. Both thresholds matter — the count keeps small corpora
  * from flagging a line the user happened to repeat, the ratio keeps large ones honest.
+ * Lines are compared, and stored, with their ids masked.
  */
 export function recomputeBoilerplate(db: DB): void {
   const rows = db.prepare("SELECT first_prompt FROM session WHERE first_prompt IS NOT NULL").all() as {
@@ -431,9 +433,9 @@ export function recomputeBoilerplate(db: DB): void {
     // Only the opening lines can be preamble; a repeated line deep in a prompt is content.
     const head = row.first_prompt
       .split("\n")
-      .map((l) => l.trim())
+      .map((l) => maskIds(l.trim()))
       .filter((l) => l.length > 0)
-      .slice(0, 5);
+      .slice(0, 10);
     for (const line of new Set(head)) counts.set(line, (counts.get(line) ?? 0) + 1);
   }
   const floor = Math.max(5, Math.ceil(rows.length * 0.01));

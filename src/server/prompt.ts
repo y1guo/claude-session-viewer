@@ -88,13 +88,16 @@ function plain(line: string): string {
     .trim();
 }
 
-/** The line of an unwrapped prompt that best names the session. */
+/** A line with its opaque ids masked: a template that differs only in them is the same line. */
+export const maskIds = (line: string): string => line.replace(/\b[0-9a-f]{8,}(?:-[0-9a-f]+)*\b/gi, (id) => (/\d/.test(id) ? "#" : id));
+
+/** The line of an unwrapped prompt that best names the session. `boilerplate` holds masked lines. */
 export function headline(text: string, boilerplate: Set<string>): string | null {
   const lines = text.split("\n").map((l) => l.trim());
   const labelled = lines.slice(0, 15).find((l) => TITLE_LINE.test(l));
   if (labelled) return plain(TITLE_LINE.exec(labelled)![1]!);
   const useful = lines.filter(
-    (l) => /[\p{L}\p{N}]/u.test(l) && !boilerplate.has(l) && !l.startsWith("```") && !/^@"[^"]*"$/.test(l),
+    (l) => /[\p{L}\p{N}]/u.test(l) && !boilerplate.has(maskIds(l)) && !l.startsWith("```") && !/^@"[^"]*"$/.test(l),
   );
   // Quoted lines and bare ids only when the prompt has nothing better.
   const pick = useful.find((l) => !l.startsWith(">") && !OPAQUE_LINE.test(l)) ?? useful[0];

@@ -299,11 +299,14 @@ Rules the implementation must hold to:
   named command may reach the network (§7).
 - **Absent binary is not an error.** If the command is missing, times out, or exits
   non-zero, the enricher is skipped and the title falls back down the §5 ladder. It must
-  never block indexing, and it must never fail a page load.
+  never block indexing, and it must never fail a page load. The log says so once for each
+  pass, with the first reason, such as the exit code and what the command wrote.
 - **Cached in SQLite**, keyed by the extracted id, with the resolved title stored on the
   session row. Resolve once, not per render. **Failures are recorded too** (an attempt
   timestamp, retried after 24 h) — otherwise an enabled enricher whose binary is missing
-  re-spawns hundreds of processes on every pass, forever.
+  re-spawns hundreds of processes on every pass, forever. When nothing in a pass could be
+  resolved, the command itself is failing, so those are retried after an hour: titles come
+  back soon after someone logs in again.
 - **Captures are validated before they become argv.** `execFile` with an argument vector
   is immune to shell metacharacters, but a value beginning with `-` would still be read as
   an *option* by the nominated command, so ids are restricted to identifier characters.
@@ -372,7 +375,7 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
      a project)" does not count as a title.
   6. First user-turn prompt (as defined above), skipping **learned boilerplate** — lines that open many
      different sessions carry no identity, so they are detected from the corpus itself and
-     skipped (`boilerplate` table). A configured `extract` pattern wins if one matches. A
+     skipped (`boilerplate` table). Lines that differ only in an id count as the same line. A configured `extract` pattern wins if one matches. A
      prompt that arrived inside an agent's relay or wake markup is unwrapped first, so the
      title is the person's own sentence; a relay note that opens `Task: …` is used before the
      message cited with it. If this prompt yields nothing, the session's opening

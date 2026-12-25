@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDb, recomputeBoilerplate, getBoilerplate, type DB } from "../src/server/db.js";
+import { titleFor } from "../src/server/title.js";
 import { indexOnce, indexSessions } from "../src/server/indexer.js";
 import { defaultConfig, type Config } from "../src/server/config.js";
 
@@ -393,6 +394,17 @@ describe("boilerplate detection", () => {
     const boilerplate = getBoilerplate(db);
     expect(boilerplate.has("You are an automated agent.")).toBe(true);
     expect(boilerplate.has("Task 3")).toBe(false);
+  });
+
+  it("learns a line that differs only in an id, so the title is what someone wrote", () => {
+    const prompt = (i: number): string => {
+      const id = `01a2998f-3ec5-7830-8328-${String(i).padStart(12, "0")}`;
+      return `Your issue is: ${id}\nRead the issue with \`tool get ${id} --json\` first.\n[NEW COMMENT]\n> Please fix item ${i}`;
+    };
+    for (let i = 0; i < 8; i++) db.prepare("INSERT INTO session (session_id, first_prompt) VALUES (?,?)").run(`s${i}`, prompt(i));
+    recomputeBoilerplate(db);
+    const inputs = { aiTitle: null, enrichedTitle: null, firstPrompt: prompt(3), prLink: null, cwd: null, sessionId: "s3" };
+    expect(titleFor(inputs, defaultConfig, { boilerplate: getBoilerplate(db) })).toBe("Please fix item 3");
   });
 
   it("drops a saved name that repeated the generated title once that title changes", () => {
