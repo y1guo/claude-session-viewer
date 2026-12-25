@@ -307,7 +307,7 @@ Rules the implementation must hold to:
   re-spawns hundreds of processes on every pass, forever. When nothing in a pass could be
   resolved, an id that resolved before is looked up once more. If that fails too, or there is
   none, the command itself is taken to be failing and the retry comes after an hour, so titles
-  come back soon after someone logs in again.
+  come back soon after someone logs in again. Until then the Settings page of `/next` says so.
 - **Captures are validated before they become argv.** `execFile` with an argument vector
   is immune to shell metacharacters, but a value beginning with `-` would still be read as
   an *option* by the nominated command, so ids are restricted to identifier characters.
@@ -794,6 +794,8 @@ about 1 s to the end.
 - What is looked at never moves on its own. When a refresh or a list of agents arranges the
   map anew, the selected session, or the one nearest the middle when that is out of sight,
   stays where it is on the screen. The others may move around it.
+- Sessions without a recorded link are left out unless the switch "Show unlinked sessions" is
+  on. It is off at first, because most sessions have no link and would hide the trees.
 - Everything stands in one column in the order of the starts, the newest first. Activity and
   cost would be the more telling orders, but both change with every refresh. The horizontal
   axis has one meaning, one step deeper: every root is at the left, and each tree has a shaded

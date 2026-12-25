@@ -86,6 +86,7 @@ Four views on the same index:
 
 - **Map** — which session started which, drawn left to right: project, session, the
   sessions it launched, and its subagents. Only links Claude Code recorded are drawn.
+  In `/next`, a switch also shows the sessions without one.
 - **Timeline** — every session in the range, grouped by folder, with
   subagents drawn on a rail beneath their parent. Concurrent sessions stack, so you can
   see at a glance how much was running at once. Click any bar for the detail panel.
@@ -231,8 +232,8 @@ turn it into a title:
 Enabling one means that command runs on your machine and may reach the network — it is
 the only thing in this app meant to. A missing binary, a timeout, or a non-zero exit is
 a skipped enrichment, never an error. The service's log says why, and the lookup is tried
-again after a day, or after an hour if the command itself seems to be failing. Commands are
-spawned as argv with no shell, and arguments come only from regex captures, never from raw
+again after a day. If the command itself seems to be failing, that is an hour, and the
+Settings page of `/next` says so. Commands are spawned as argv with no shell, and arguments come only from regex captures, never from raw
 transcript text. Results are cached per id.
 
 ## Commands
@@ -245,7 +246,6 @@ transcript text. Results are cached per id.
 | `npm run typecheck` | Type-check server and web |
 | `npm run index` | One-shot index pass (useful for timing) |
 | `npm run regroup` | Re-apply group rules after editing config, without re-indexing |
-| `npm run verify` | Spot-check the index against fixtures measured on the author's machine (skips cleanly elsewhere) |
 | `./launchd/install.sh` | Install/refresh the macOS LaunchAgent (also the "after `git pull`" command) |
 | `./launchd/uninstall.sh` | Unload and remove the LaunchAgent |
 

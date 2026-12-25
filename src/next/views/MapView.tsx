@@ -9,7 +9,7 @@ import { Choice, Choices } from "../Choice.js";
 import { COSTS, FACETS, isEmpty, join, narrow, optionsOf, readFilter, tellsApart, type Filter } from "../filter.js";
 import { layout, type Node, type Plan } from "../layout.js";
 import { go, sessionUrl, setParams, useKept } from "../route.js";
-import { Empty, Fact, forBrowser, Head, Loading, linkTo, Problem, Say, Segments, sessionLink, SourceButton, State } from "../ui.js";
+import { Empty, Fact, forBrowser, Head, Loading, linkTo, Problem, Say, Segments, sessionLink, SourceButton, State, Toggle } from "../ui.js";
 
 const RANGES = [["1", "1 day"], ["7", "7 days"], ["30", "30 days"], ["all", "All"]] as [string, string][];
 /** The start of a range that ends now; 1 stands for the beginning. */
@@ -29,7 +29,8 @@ const source = (showCost: boolean): Source => ({
 export function MapView({ params }: { params: URLSearchParams }): JSX.Element {
   const { showCost } = useApp();
   const range = params.get("range") ?? "7";
-  const answer = useApi<LineageResponse>(`lineage/${range}`, false, () => `lineage?from=${rangeStart(range)}`);
+  const single = params.has("unlinked");
+  const answer = useApi<LineageResponse>(`lineage/${range}/${single}`, false, () => `lineage?from=${rangeStart(range)}${single ? "&unlinked=1" : ""}`);
   const d = answer.data;
   // The map fills the width it opens with. It is not arranged anew while the window changes.
   const page = useRef<HTMLDivElement>(null);
@@ -57,12 +58,12 @@ export function MapView({ params }: { params: URLSearchParams }): JSX.Element {
       <Head
         title={<Say plain="Recorded links between sessions">Who started whom</Say>}
         aside={<>
-          <Fact name="Linked sessions" tip="Sessions that started another one, or were started by one.">{!d ? "…" : all ? exact(d.sessions.length) : `${exact(matches.size)} of ${exact(d.sessions.length)}`}</Fact>
+          <Fact name={single ? "Sessions" : "Linked sessions"} tip={single ? "Every session in this time, and those linked to one." : "Sessions that started another one, were started by one, or used agents."}>{!d ? "…" : all ? exact(d.sessions.length) : `${exact(matches.size)} of ${exact(d.sessions.length)}`}</Fact>
           <Fact name="Agents" tip="Helpers that a session started inside itself. Each has a transcript of its own.">{agents}</Fact>
           <SourceButton source={() => source(showCost)} />
         </>}
       >
-        Each session follows the one that started it. Dots are its agents{showCost ? ", larger when they cost more" : ""}.{d?.unlinked ? ` ${plural(d.unlinked, "more session")} recorded no link and ${d.unlinked === 1 ? "is" : "are"} not drawn.` : ""}
+        Each session follows the one that started it. Dots are its agents{showCost ? ", larger when they cost more" : ""}.{d?.unlinked ? ` ${plural(d.unlinked, `${single ? "" : "more "}session`)} recorded no link and ${d.unlinked === 1 ? "is" : "are"} ${single ? "drawn alone" : "not drawn"}.` : ""}
       </Head>
       <div className="filters mapsearch">
         <Ranges value={range} fallback="7" />
@@ -73,11 +74,13 @@ export function MapView({ params }: { params: URLSearchParams }): JSX.Element {
         {all && <span className="mute small maphint">Drag or scroll to move. Pinch, or hold ⌘ and scroll, to zoom. Double-click a session to open it.</span>}
       </div>
       <div className="filters mapfilters">
+        {/* First, so that it stays in place while the others load. */}
+        <Toggle on={single} onChange={(on) => setParams({ unlinked: on ? 1 : null })}>Show unlinked sessions</Toggle>
         {d && <Filters sessions={d.sessions} filter={filter} />}
       </div>
-      {!d ? (answer.error ? <Problem text={answer.error} retry={answer.retry} /> : <Loading what="the map" />) : !d.sessions.length ? <Empty>No session recorded a link in this time.</Empty>
+      {!d ? (answer.error ? <Problem text={answer.error} retry={answer.retry} /> : <Loading what="the map" />) : !d.sessions.length ? <Empty>{single ? "No session ran in this time." : "No session recorded a link in this time."}</Empty>
         : !shown.length ? <Empty>No session on the map matches these filters.</Empty>
-          : width > 0 && <Chart key={`${range}\n${query}\n${address}`} width={width} range={range} filter={`${query}\n${address}`} sessions={shown} matches={matches} at={params.get("at")} agent={params.get("agent")} />}
+          : width > 0 && <Chart key={`${range}\n${single}\n${query}\n${address}`} width={width} range={range} filter={`${single}\n${query}\n${address}`} sessions={shown} matches={matches} at={params.get("at")} agent={params.get("agent")} />}
     </div>
   );
 }

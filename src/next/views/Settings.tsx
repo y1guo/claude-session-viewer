@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { REFRESH_EVERY } from "../../web/api.js";
-import { useApp } from "../data.js";
+import type { FailingLookup } from "../../shared/types.js";
+import { useApi, useApp } from "../data.js";
+import { plural, relative } from "../format.js";
 import { INTERPRETATIONS } from "../glossary.js";
 import { animate, urlOf } from "../route.js";
 import { Looks } from "../looks.js";
@@ -29,11 +31,30 @@ function Theme(): JSX.Element {
   );
 }
 
+/** Shown only while there is something wrong. */
+function Lookups(): JSX.Element {
+  const { data } = useApi<FailingLookup[]>("lookups", true);
+  return (
+    <>
+      {data?.map((l) => (
+        <div key={l.name} className="problem" role="status">
+          <div>
+            <p><b>{`Titles from ${l.name} can’t be looked up`}</b></p>
+            <p>{`${plural(l.sessions, "session")} had no title from it when it was last tried, ${relative(l.at)}. The first problem: ${l.problem}`}</p>
+            <p className="mute small">You may have to log in to it again. The viewer tries again about every hour.</p>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
 export function Settings(): JSX.Element {
   const { refresh, plain, setPlain } = useApp();
   return (
     <>
       <Head title="Settings">Kept in this browser. Nothing here changes Claude or its files.</Head>
+      <Lookups />
       <div className="rowed">
         <section className="whole">
           <h2>Style</h2>

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDb, type DB } from "../src/server/db.js";
-import { enrichTitles } from "../src/server/enrich.js";
+import { enrichTitles, failingLookups } from "../src/server/enrich.js";
 import { defaultConfig, type Config, type EnricherConfig } from "../src/server/config.js";
 
 let root: string;
@@ -111,10 +111,14 @@ describe("enrichTitles", () => {
     await enrichTitles(db, tool("echo 'not logged in' >&2; exit 4"));
     expect(said.mock.calls).toEqual([['enricher "echo": no title for 2 of 2 sessions; the first: /bin/sh ended with code 4: not logged in']]);
     expect(due("s1")).toBeLessThanOrEqual(HOUR);
+    const on = cfgWith(echoEnricher());
+    expect(failingLookups(db, on)).toMatchObject([{ name: "echo", sessions: 2, problem: "/bin/sh ended with code 4: not logged in" }]);
+    expect(failingLookups(db, defaultConfig)).toEqual([]);
 
     db.prepare("UPDATE session SET enrich_attempted_at = enrich_attempted_at - ?").run(HOUR + 1000);
     expect(await enrichTitles(db, tool(`[ "$1" = ABC-1 ] && echo '{"title":"Found"}'`))).toBe(1);
     expect(titleOf("s1")).toBe("Found");
+    expect(failingLookups(db, on)).toEqual([]);
     expect(due("s2")).toBeGreaterThan(23 * HOUR);
 
     // Alone in its pass, the unknown id still waits a day, because the known one still resolves.
