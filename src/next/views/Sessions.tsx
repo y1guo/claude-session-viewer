@@ -23,7 +23,7 @@ const source = (showCost: boolean, plain: boolean): Source => ({
   ],
 });
 /** On a narrow screen the drawing goes under the name. The heights are those in styles.css. */
-const narrow = matchMedia("(max-width: 1080px)");
+const narrow = matchMedia("(max-width: 1180px)");
 const heights = (): { row: number; drawing: number } => (narrow.matches ? { row: 92, drawing: 28 } : { row: 72, drawing: 46 });
 interface Window { from: number; to: number }
 
