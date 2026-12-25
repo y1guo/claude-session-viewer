@@ -36,8 +36,9 @@ stays until Yi decides otherwise. §8 lists what is open.
 - **This ships to other users.** No hardcoded paths, no `multica` branch in core code,
   zero-config must produce a usable table. Workflow-specific behavior goes in
   `config.example.json`. External tools are optional enrichers that fail silently when
-  absent. Use only an app's official CLI or API (e.g. the `multica` CLI), and only when
-  necessary. Never read another app's files, logs, config or database directly.
+  absent. Get another app's data only when necessary, and through its official interface (e.g.
+  the `claude`, `codex` or `multica` CLI, or an HTTP API). Read its files, logs, config or
+  database directly only when no official interface provides the data, and never write to them.
 - **`multica` sessions are first-class**, not noise — they are 98% of the corpus and
   real usage to monitor. Count `sdk` prompts as user turns, as well as `typed` and
   `slash`; filtering to `typed` reports 0 turns for all of them. Automatic messages are
