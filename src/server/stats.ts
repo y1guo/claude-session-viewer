@@ -192,6 +192,5 @@ export function computeStats(db: DB, q: StatsQuery): StatsResponse {
       .sort((a, b) => a[0] - b[0])
       .map(([start, sessions]) => ({ start, end: start + BUCKET_SIZE, sessions })),
     contextPercentiles: { p50: pct(0.5), p90: pct(0.9), max: peaks[peaks.length - 1] ?? 0 },
-    range: { from: q.from, to: q.to, bucket: q.bucket },
   };
 }

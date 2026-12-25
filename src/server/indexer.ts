@@ -51,8 +51,6 @@ export interface Target {
 interface AgentMeta {
   agentType?: string;
   description?: string;
-  toolUseId?: string;
-  spawnDepth?: number;
   parentAgentId?: string;
 }
 
@@ -109,19 +107,14 @@ function readAgentMeta(transcriptPath: string): AgentMeta {
 
 function upsertAgent(db: DB, agentId: string, sessionId: string, meta: AgentMeta): void {
   db.prepare(`
-    INSERT INTO agent (agent_id, session_id, parent_agent_id, spawn_depth, agent_type, description, tool_use_id)
-    VALUES (?,?,?,?,?,?,?)
+    INSERT INTO agent (agent_id, session_id, parent_agent_id, agent_type, description)
+    VALUES (?,?,?,?,?)
     ON CONFLICT(agent_id) DO UPDATE SET
       session_id = excluded.session_id,
       parent_agent_id = COALESCE(excluded.parent_agent_id, agent.parent_agent_id),
-      spawn_depth = excluded.spawn_depth,
       agent_type = COALESCE(excluded.agent_type, agent.agent_type),
-      description = COALESCE(excluded.description, agent.description),
-      tool_use_id = COALESCE(excluded.tool_use_id, agent.tool_use_id)
-  `).run(
-    agentId, sessionId, meta.parentAgentId ?? null, meta.spawnDepth ?? 1,
-    meta.agentType ?? null, meta.description ?? null, meta.toolUseId ?? null,
-  );
+      description = COALESCE(excluded.description, agent.description)
+  `).run(agentId, sessionId, meta.parentAgentId ?? null, meta.agentType ?? null, meta.description ?? null);
 }
 
 /**

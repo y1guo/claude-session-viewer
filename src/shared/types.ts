@@ -24,14 +24,9 @@ export interface SessionRow {
   userTurns: number;
   apiCalls: number;
   peakContext: number;
-  finalContext: number;
   activeSeconds: number;
   models: string[];
-  /** Kept as four separate series: they differ ~10x in cost and must never be summed. */
   outputTokens: number;
-  inputTokens: number;
-  cacheRead: number;
-  cacheCreation: number;
   /** Resolved from config for this session's model; the denominator of the context %. */
   contextLimit: number;
   /** Estimated USD at API list prices; null when the model has no known price. */
@@ -39,7 +34,6 @@ export interface SessionRow {
   /** Totals including every descendant subagent. */
   rollup: {
     apiCalls: number;
-    peakContext: number;
     outputTokens: number;
     agentCount: number;
     /** Estimated USD including every descendant subagent. */
@@ -48,7 +42,6 @@ export interface SessionRow {
   live: LiveStatus;
   /** Present only while the session is live. */
   liveName?: string;
-  pid?: number;
 }
 
 /**
@@ -68,9 +61,7 @@ export interface ModelUsage {
 
 export interface AgentRow {
   agentId: string;
-  sessionId: string;
   parentAgentId: string | null;
-  spawnDepth: number;
   agentType: string | null;
   description: string | null;
   startedAt: number | null;

@@ -65,16 +65,12 @@ export interface DeepEvent {
 export interface FileInfo {
   id: number;
   path: string;
-  sessionId: string;
-  agentId: string | null;
   size: number;
   lines: number;
 }
 
 export interface ReplayResponse {
   file: FileInfo;
-  /** Every transcript of the session: its own first, then its agents'. */
-  files: FileInfo[];
   scale: Scale;
   calls: DeepCall[];
   tools: DeepTool[];

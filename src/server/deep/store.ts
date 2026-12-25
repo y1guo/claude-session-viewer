@@ -9,7 +9,7 @@ import { TranscriptParser, type Batch } from "./parser.js";
 export type DeepDb = Database.Database;
 
 /** Bumping this drops and rebuilds the index, which takes seconds. */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 /**
  * Where everything in the transcripts is, and how large. It points into the files and holds
@@ -27,16 +27,16 @@ CREATE TABLE line (
   PRIMARY KEY (file_id, n)
 ) WITHOUT ROWID;
 CREATE TABLE msg (
-  file_id INTEGER NOT NULL, idx INTEGER NOT NULL, role TEXT NOT NULL, sizes TEXT NOT NULL, lines TEXT NOT NULL, form TEXT NOT NULL,
+  file_id INTEGER NOT NULL, idx INTEGER NOT NULL, role TEXT NOT NULL, lines TEXT NOT NULL, form TEXT NOT NULL,
   PRIMARY KEY (file_id, idx)
 ) WITHOUT ROWID;
 CREATE TABLE req (
-  file_id INTEGER NOT NULL, idx INTEGER NOT NULL, line INTEGER NOT NULL, base INTEGER, keep INTEGER NOT NULL, tail TEXT NOT NULL,
+  file_id INTEGER NOT NULL, idx INTEGER NOT NULL, base INTEGER, keep INTEGER NOT NULL, tail TEXT NOT NULL,
   shape TEXT NOT NULL,
   PRIMARY KEY (file_id, idx)
 ) WITHOUT ROWID;
 CREATE TABLE shape (
-  file_id INTEGER NOT NULL, hash TEXT NOT NULL, line INTEGER NOT NULL, sys INTEGER NOT NULL, tools INTEGER NOT NULL, detail TEXT NOT NULL,
+  file_id INTEGER NOT NULL, hash TEXT NOT NULL, line INTEGER NOT NULL, sys INTEGER NOT NULL, detail TEXT NOT NULL,
   PRIMARY KEY (file_id, hash)
 ) WITHOUT ROWID;
 CREATE TABLE call (
@@ -52,7 +52,6 @@ CREATE TABLE tool (
   start INTEGER NOT NULL, end INTEGER, error INTEGER NOT NULL, tokens INTEGER,
   PRIMARY KEY (file_id, id)
 ) WITHOUT ROWID;
-CREATE INDEX tool_start ON tool(start);
 CREATE TABLE event (
   file_id INTEGER NOT NULL, line INTEGER NOT NULL, kind TEXT NOT NULL, ts INTEGER NOT NULL, seq INTEGER NOT NULL, label TEXT NOT NULL,
   PRIMARY KEY (file_id, line, kind)
@@ -97,7 +96,7 @@ export class DeepIndexer {
   constructor(private db: DeepDb) {
     const into = (table: string, n: number): Database.Statement => db.prepare(`INSERT OR REPLACE INTO ${table} VALUES (${Array(n).fill("?").join(",")})`);
     this.insert = {
-      line: into("line", 6), msg: into("msg", 6), req: into("req", 7), shape: into("shape", 6), call: into("call", 24),
+      line: into("line", 6), msg: into("msg", 5), req: into("req", 6), shape: into("shape", 5), call: into("call", 24),
       tool: into("tool", 11), event: into("event", 6), load: into("load", 5),
     };
   }
@@ -185,9 +184,9 @@ export class DeepIndexer {
     const w = this.insert;
     const json = JSON.stringify;
     for (const l of b.lines) w["line"]!.run(id, l.n, l.off, l.len, l.kind, l.ts);
-    for (const m of b.msgs) w["msg"]!.run(id, m.idx, m.role, json(m.sizes), json(m.lines), m.form);
-    for (const q of b.reqs) w["req"]!.run(id, q.idx, q.line, q.base, q.keep, json(q.tail), q.shape);
-    for (const s of b.shapes) w["shape"]!.run(id, s.hash, s.line, s.sys, s.tools, json(s.detail));
+    for (const m of b.msgs) w["msg"]!.run(id, m.idx, m.role, json(m.lines), m.form);
+    for (const q of b.reqs) w["req"]!.run(id, q.idx, q.base, q.keep, json(q.tail), q.shape);
+    for (const s of b.shapes) w["shape"]!.run(id, s.hash, s.line, s.sys, json(s.detail));
     for (const c of b.calls) {
       w["call"]!.run(
         id, c.seq, c.messageId, c.line, c.lastLine, c.req, c.start, c.ts, c.end, c.model, c.effort,

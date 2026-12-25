@@ -15,8 +15,6 @@ export interface ParsedRequest {
   thinkingTokens: number;
   /** input + cache_read + cache_creation — what the request occupied in the window. */
   contextTokens: number;
-  stopReason: string | null;
-  serviceTier: string | null;
   /** "fast" is billed at a premium on the models that support it. */
   speed: string | null;
   /** "us" (US-only inference) is billed at 1.1x. */
@@ -68,19 +66,6 @@ export interface FileDelta {
   bytesParsed: number;
 }
 
-interface UsageBlock {
-  input_tokens?: number;
-  cache_read_input_tokens?: number;
-  cache_creation_input_tokens?: number;
-  output_tokens?: number;
-  output_tokens_details?: { thinking_tokens?: number };
-  cache_creation?: { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number };
-  server_tool_use?: { web_search_requests?: number };
-  service_tier?: string;
-  speed?: string;
-  inference_geo?: string;
-}
-
 interface Record_ {
   type?: string;
   uuid?: string;
@@ -100,16 +85,10 @@ interface Record_ {
   attachment?: { type?: string; systemPrompt?: unknown };
   prNumber?: number;
   prRepository?: string;
-  requestId?: string;
   isApiErrorMessage?: boolean;
-  effort?: string;
-  /** A one-turn effort override; null when the turn ran at the session's `effort`. */
-  perTurnEffort?: string | null;
   message?: {
     id?: string;
     model?: string;
-    usage?: UsageBlock;
-    stop_reason?: string;
     content?: unknown;
   };
 }
@@ -119,7 +98,7 @@ export const SYNTHETIC_MODEL = "<synthetic>";
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
 /** What an `assistant` record says about its call: everything that is priced, and the effort. */
-export function usageOf(rec: any): Omit<ParsedRequest, "messageId" | "ts" | "stopReason" | "serviceTier"> {
+export function usageOf(rec: any): Omit<ParsedRequest, "messageId" | "ts"> {
   const u = rec.message?.usage ?? {};
   const inputTokens = num(u.input_tokens);
   const cacheRead = num(u.cache_read_input_tokens);
@@ -139,6 +118,7 @@ export function usageOf(rec: any): Omit<ParsedRequest, "messageId" | "ts" | "sto
     speed: str(u.speed),
     inferenceGeo: str(u.inference_geo),
     webSearchRequests: num(u.server_tool_use?.web_search_requests),
+    // A one-turn override is null when the turn ran at the session's effort.
     effort: str(rec.perTurnEffort) ?? str(rec.effort),
   };
 }
@@ -264,13 +244,7 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
           if (rec.isApiErrorMessage && text) delta.apiErrors.push({ messageId: id, ts: ts ?? 0, text: text.slice(0, 300) });
           break;
         }
-        delta.requests.push({
-          messageId: id,
-          ts: ts ?? 0,
-          ...usageOf(rec),
-          stopReason: rec.message?.stop_reason ?? null,
-          serviceTier: rec.message?.usage?.service_tier ?? null,
-        });
+        delta.requests.push({ messageId: id, ts: ts ?? 0, ...usageOf(rec) });
         break;
       }
       case "user": {

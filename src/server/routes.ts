@@ -50,15 +50,10 @@ interface SessionRecord {
   active_seconds: number;
   api_calls: number;
   peak_context: number;
-  final_context: number;
   peak_model: string | null;
   output_tokens: number;
-  input_tokens: number;
-  cache_read: number;
-  cache_creation: number;
   models: string;
   rollup_calls: number;
-  rollup_peak: number;
   rollup_output: number;
   agent_count: number;
   cost_usd: number | null;
@@ -80,9 +75,7 @@ const SORTABLE: Record<string, string> = {
 
 interface AgentRecord {
   agent_id: string;
-  session_id: string;
   parent_agent_id: string | null;
-  spawn_depth: number;
   agent_type: string | null;
   description: string | null;
   started_at: number | null;
@@ -150,25 +143,20 @@ function toRow(r: SessionRecord, ctx: RowContext): SessionRow {
     userTurns: r.user_turns,
     apiCalls: r.api_calls,
     peakContext: r.peak_context,
-    finalContext: r.final_context,
     activeSeconds: Math.round(r.active_seconds),
     models,
     outputTokens: r.output_tokens,
-    inputTokens: r.input_tokens,
-    cacheRead: r.cache_read,
-    cacheCreation: r.cache_creation,
     // Measured against the model that actually produced the peak — see db.peak_model.
     contextLimit: contextLimitFor(r.peak_model, cfg),
     costUsd: r.cost_usd,
     rollup: {
       apiCalls: r.rollup_calls,
-      peakContext: r.rollup_peak,
       outputTokens: r.rollup_output,
       agentCount: r.agent_count,
       costUsd: r.rollup_cost_usd,
     },
     live: statusFor(r.session_id, r.last_activity_at, live),
-    ...(liveEntry ? { liveName: liveEntry.name ?? undefined, pid: liveEntry.pid } : {}),
+    ...(liveEntry ? { liveName: liveEntry.name ?? undefined } : {}),
   };
 }
 
@@ -466,9 +454,7 @@ export function createRoutes(db: DB): Hono {
       const usage = usageBy.get(a.agent_id) ?? [];
       return {
         agentId: a.agent_id,
-        sessionId: a.session_id,
         parentAgentId: a.parent_agent_id,
-        spawnDepth: a.spawn_depth,
         agentType: a.agent_type,
         description: a.description,
         startedAt: a.started_at,
