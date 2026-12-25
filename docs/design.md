@@ -307,7 +307,7 @@ Rules the implementation must hold to:
   re-spawns hundreds of processes on every pass, forever. When nothing in a pass could be
   resolved, an id that resolved before is looked up once more. If that fails too, or there is
   none, the command itself is taken to be failing and the retry comes after an hour, so titles
-  come back soon after someone logs in again.
+  come back soon after someone logs in again. Until then the Settings page of `/next` says so.
 - **Captures are validated before they become argv.** `execFile` with an argument vector
   is immune to shell metacharacters, but a value beginning with `-` would still be read as
   an *option* by the nominated command, so ids are restricted to identifier characters.
@@ -325,7 +325,8 @@ Rules the implementation must hold to:
 | `GET /api/sessions/:id` | one session + its agent tree + model / effort / calls / cost per agent + per-request series + API errors |
 | `GET /api/timeline?from&to&group` | bars for the Gantt (sessions + nested agents) |
 | `GET /api/stats?from&to&bucket=hour\|day\|week\|month&group` | bucketed aggregates |
-| `GET /api/lineage?from&group` | sessions joined by a recorded link, plus a count of those without one (§12) |
+| `GET /api/lineage?from&group&unlinked` | sessions joined by a recorded link, plus a count of those without one, or with `unlinked` those too (§12) |
+| `GET /api/lookups` | the enrichers whose command itself seems to be failing (§4.4) |
 | `GET /api/config` | what the pages need of the config, and the list of groups |
 | `GET /api/status` | index size and the last pass, for checking by hand; the UI does not use it |
 | `GET /api/live` | current `sessions/*.json` ∩ live pids, also only for checking by hand |
@@ -667,7 +668,7 @@ folder are normal here, so a guess would often be wrong and look just like a fac
 - Sessions started through the Agent SDK mostly record neither link. On Yi's machine that
   is about 300 of 366.
 - `GET /api/lineage` returns the linked sessions in range together with their ancestors, and
-  how many sessions had no link.
+  how many sessions had no link. With `unlinked` it returns those as well.
 
 ---
 
@@ -794,6 +795,8 @@ about 1 s to the end.
 - What is looked at never moves on its own. When a refresh or a list of agents arranges the
   map anew, the selected session, or the one nearest the middle when that is out of sight,
   stays where it is on the screen. The others may move around it.
+- Sessions without a recorded link are left out unless the switch "Show unlinked sessions" is
+  on. It is off at first, because most sessions have no link and would hide the trees.
 - Everything stands in one column in the order of the starts, the newest first. Activity and
   cost would be the more telling orders, but both change with every refresh. The horizontal
   axis has one meaning, one step deeper: every root is at the left, and each tree has a shaded

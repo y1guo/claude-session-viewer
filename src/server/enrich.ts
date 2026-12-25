@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import type { Config, EnricherConfig } from "./config.js";
-import type { DB } from "./db.js";
+import type { FailingLookup } from "../shared/types.js";
+import { getMeta, setMeta, type DB } from "./db.js";
 
 /**
  * Optional title enrichment.
@@ -193,15 +194,29 @@ export async function enrichTitles(db: DB, cfg: Config): Promise<number> {
 
   await Promise.all(workers);
 
+  const failing = readFailing(db);
+  for (const enricher of working) delete failing[enricher.name];
   // Record failures too: an unresolvable id must not be retried every pass.
   for (const enricher of new Set(failed.map((f) => f.item.enricher))) {
     const mine = failed.filter((f) => f.item.enricher === enricher);
     const works = working.has(enricher) || (await stillWorks(db, enricher));
+    if (works) delete failing[enricher.name];
+    else failing[enricher.name] = { name: enricher.name, problem: mine[0]!.problem, at: Date.now() };
     // A time in the past, so that a broken command is tried again sooner than a single id.
     const at = works ? Date.now() : Date.now() - RETRY_AFTER_MS + RETRY_BROKEN_MS;
     for (const { item } of mine) update.run(null, item.key, at, item.sessionId);
     const tried = candidates.filter((c) => c.enricher === enricher).length;
     console.error(`enricher "${enricher.name}": no title for ${mine.length} of ${tried} sessions; the first: ${mine[0]!.problem}`);
   }
+  setMeta(db, FAILING, JSON.stringify(failing));
   return updated;
+}
+
+const FAILING = "failingLookups";
+const readFailing = (db: DB): Record<string, FailingLookup> => JSON.parse(getMeta(db, FAILING) ?? "{}") as Record<string, FailingLookup>;
+
+/** What the enrichers that are switched on are failing with. They are tried every hour, so an old entry means nothing is left to look up. */
+export function failingLookups(db: DB, cfg: Config): FailingLookup[] {
+  const failing = readFailing(db);
+  return cfg.enrichers.flatMap((e) => (e.enabled && failing[e.name]) || []).filter((f) => f.at > Date.now() - RETRY_AFTER_MS);
 }

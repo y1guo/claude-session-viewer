@@ -3,6 +3,7 @@ import type { Config } from "./config.js";
 import { contextLimitFor, loadConfig } from "./config.js";
 import type { DB } from "./db.js";
 import { getBoilerplate, getMeta, sessionsById } from "./db.js";
+import { failingLookups } from "./enrich.js";
 import { readLiveSessions, statusFor } from "./live.js";
 import { sumCost } from "../shared/cost.js";
 import { computeStats } from "./stats.js";
@@ -296,7 +297,7 @@ export function createRoutes(db: DB): Hono {
     );
 
     // Complete each family: ancestors first, then everything any of them started.
-    const family = new Map([...linked, ...ancestorsOf(db, linked)].map((r) => [r.session_id, r]));
+    const family = new Map([...(p.has("unlinked") ? inRange : linked), ...ancestorsOf(db, linked)].map((r) => [r.session_id, r]));
     const childrenOf = db.prepare("SELECT * FROM session WHERE parent_session_id = ?");
     const queue = [...family.keys()].filter((id) => ctx.started.has(id));
     for (let id; (id = queue.pop()); ) {
@@ -332,6 +333,8 @@ export function createRoutes(db: DB): Hono {
     };
     return c.json(body);
   });
+
+  app.get("/api/lookups", (c) => c.json(failingLookups(db, loadConfig())));
 
   app.get("/api/config", (c) => {
     const cfg = loadConfig();

@@ -142,11 +142,18 @@ export interface LineageSession extends SessionRow {
   agents: LineageAgent[];
 }
 
-/** Every session with at least one recorded link, with its parents and descendants. */
+/** Every session with at least one recorded link, with its parents and descendants. With `unlinked` in the request, the others in range too. */
 export interface LineageResponse {
   sessions: LineageSession[];
   /** Sessions in range that recorded no link of any kind. */
   unlinked: number;
+}
+
+/** An enricher whose command itself seems to be failing, as after a logout. */
+export interface FailingLookup {
+  name: string;
+  problem: string;
+  at: number;
 }
 
 export interface UiConfig {

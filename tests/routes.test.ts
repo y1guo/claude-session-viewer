@@ -120,6 +120,10 @@ describe("session relationships", () => {
     const r = await get<LineageResponse>("/api/lineage?from=1500");
     expect(r.sessions.map((s) => s.sessionId).sort()).toEqual(["child", "grandchild", "root", "sibling", "thread"]);
     expect(r.unlinked).toBe(1);
+
+    const all = await get<LineageResponse>("/api/lineage?from=1500&unlinked=1");
+    expect(all.sessions).toHaveLength(r.sessions.length + 1);
+    expect(all.unlinked).toBe(1);
   });
 
   it("survives a missing parent and a cycle", async () => {
