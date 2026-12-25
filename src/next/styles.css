@@ -301,6 +301,8 @@ dialog { border: 0; padding: 0; background: var(--lift); color: var(--ink); box-
 .lines li > button { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 12px; width: 100%; min-height: 42px; align-items: center; border-top: 1px solid var(--line); padding: 0 8px; } .lines li > button:hover, .lines [aria-expanded="true"] { background: var(--panel); } .lines .rawline { padding: 12px 0 18px; }
 
 @media (min-width: 1700px) { main.calm { max-width: 1240px; margin-inline: auto; } }
+/* In a wide list the words keep their width and the bars take the rest, so that small differences show. */
+.set > div { container-type: inline-size; } @container (min-width: 1000px) { .items > li { grid-template-columns: 46px minmax(0, 520px) minmax(0, 1fr) 72px; column-gap: 24px; } .kids { grid-column: 2; } }
 @media (max-width: 1180px) {
   .app { --page: 860px; }
   .lane, .lanehead { grid-auto-columns: 78px; gap: 4px 14px; grid-template-columns: minmax(0, 1fr); } .lane > *, .lanehead > * { grid-row: 1; } .lane .shape { grid-column: 1 / -1; grid-row: 2; height: calc(28px * var(--tall, 1)); margin-block: 0; } .lane { min-height: 91px; padding-block: 6px; row-gap: 6px; align-content: center; } .lanehead .clock { grid-column: 1 / -1; grid-row: 2; } .lanehead .drawn { display: none; }

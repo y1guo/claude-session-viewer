@@ -35,7 +35,7 @@ const FOOT: typeof NAV = [
 ];
 
 /** Pages of words and short lists, which gain nothing from a very wide window. */
-const CALM: View[] = ["setup", "settings", "guide"];
+const CALM: View[] = ["settings", "guide"];
 
 /** How far the first reading of the transcripts is, and whether it goes on. Asked again with each refresh. */
 function useStatus(tick: number): DeepStatus | null {
