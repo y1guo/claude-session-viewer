@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDb, type DB } from "../src/server/db.js";
 import { enrichTitles } from "../src/server/enrich.js";
 import { defaultConfig, type Config, type EnricherConfig } from "../src/server/config.js";
@@ -48,6 +48,8 @@ const titleOf = (sessionId: string): string | null =>
   (db.prepare("SELECT enriched_title FROM session WHERE session_id = ?").get(sessionId) as {
     enriched_title: string | null;
   }).enriched_title;
+
+const HOUR = 60 * 60 * 1000;
 
 describe("enrichTitles", () => {
   it("does nothing when no enricher is enabled", async () => {
@@ -97,6 +99,29 @@ describe("enrichTitles", () => {
     expect(await enrichTitles(db, cfgWith(missing))).toBe(0);
     const stillNull = db.prepare("SELECT COUNT(*) AS n FROM session WHERE enriched_title IS NULL").get();
     expect(stillNull).toEqual({ n: 1 });
+  });
+
+  it("says why nothing came back, and tries a broken command again sooner than a single id", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const due = (id: string): number => (db.prepare("SELECT enrich_attempted_at AS at FROM session WHERE session_id = ?").get(id) as { at: number }).at + 24 * HOUR - Date.now();
+    // Stands in for a tool that is logged out, and then for one that knows every id but one.
+    const tool = (script: string): Config => cfgWith(echoEnricher({ command: ["/bin/sh", "-c", script, "tool", "{issueId}"] }));
+    seed("s1", "issue is ABC-1");
+    seed("s2", "issue is ABC-2");
+    await enrichTitles(db, tool("echo 'not logged in' >&2; exit 4"));
+    expect(said.mock.calls).toEqual([['enricher "echo": no title for 2 of 2 sessions; the first: /bin/sh ended with code 4: not logged in']]);
+    expect(due("s1")).toBeLessThanOrEqual(HOUR);
+
+    db.prepare("UPDATE session SET enrich_attempted_at = enrich_attempted_at - ?").run(HOUR + 1000);
+    expect(await enrichTitles(db, tool(`[ "$1" = ABC-1 ] && echo '{"title":"Found"}'`))).toBe(1);
+    expect(titleOf("s1")).toBe("Found");
+    expect(due("s2")).toBeGreaterThan(23 * HOUR);
+
+    // Alone in its pass, the unknown id still waits a day, because the known one still resolves.
+    db.prepare("UPDATE session SET enrich_attempted_at = enrich_attempted_at - ?").run(24 * HOUR + 1000);
+    expect(await enrichTitles(db, tool(`[ "$1" = ABC-1 ] && echo '{"title":"Found"}'`))).toBe(0);
+    expect(due("s2")).toBeGreaterThan(23 * HOUR);
+    said.mockRestore();
   });
 
   it("survives a command that returns non-JSON", async () => {

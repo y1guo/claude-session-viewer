@@ -2,13 +2,7 @@
 
 export type Bucket = "hour" | "day" | "week" | "month";
 
-export interface StatsQuery {
-  from: number | null;
-  to: number | null;
-  group: string | null;
-  bucket: Bucket;
-}
-
+/** Separate series: they differ ~10x in cost and must never be summed. */
 export interface TokenTotals {
   apiCalls: number;
   inputTokens: number;
@@ -35,6 +29,4 @@ export interface StatsResponse {
   /** Distribution of per-session peak context, plus the markers worth drawing. */
   contextHistogram: { start: number; end: number; sessions: number }[];
   contextPercentiles: { p50: number; p90: number; max: number };
-  /** Echoed back so the UI can label the range it actually got. */
-  range: { from: number | null; to: number | null; bucket: Bucket };
 }

@@ -53,7 +53,6 @@ export interface Config {
  * model reads as 100% full against the 200k default. Override any of them in config.
  */
 export const DEFAULT_CONTEXT_LIMITS: Record<string, number> = {
-  "claude-fable-5-1": 1_000_000,
   "claude-fable-5": 1_000_000,
   "claude-opus-5": 1_000_000,
   "claude-opus-4-8": 1_000_000,
@@ -92,7 +91,7 @@ export function loadConfig(): Config {
   try {
     mtime = statSync(configPath()).mtimeMs;
   } catch {
-    mtime = 0; // no file; fall through with defaults
+    // no file; fall through with defaults
   }
   if (cached && mtime === cachedMtime) return cached;
   cachedMtime = mtime;

@@ -4,11 +4,12 @@ import { dirname } from "node:path";
 import type { Config } from "./config.js";
 import type { ParsedApiError, ParsedRequest } from "./parse.js";
 import { costOf } from "./pricing.js";
+import { maskIds } from "./prompt.js";
 
 export type DB = Database.Database;
 
-/** Bumping this drops and rebuilds the index — a full rebuild costs ~15s, so migrations aren't worth writing. */
-const SCHEMA_VERSION = 13;
+/** Bumping this drops and rebuilds the index — a full rebuild takes about half a minute, so migrations aren't worth writing. */
+const SCHEMA_VERSION = 14;
 
 const SCHEMA = `
 CREATE TABLE file (
@@ -34,10 +35,7 @@ CREATE TABLE request (
   cache_creation_5m INTEGER NOT NULL DEFAULT 0,
   cache_creation_1h INTEGER NOT NULL DEFAULT 0,
   output_tokens   INTEGER NOT NULL DEFAULT 0,
-  thinking_tokens INTEGER NOT NULL DEFAULT 0,
   context_tokens  INTEGER NOT NULL DEFAULT 0,
-  stop_reason     TEXT,
-  service_tier    TEXT,
   speed           TEXT,
   inference_geo   TEXT,
   web_search_requests INTEGER NOT NULL DEFAULT 0,
@@ -94,7 +92,7 @@ CREATE TABLE session (
   pr_number        INTEGER,
   enriched_title   TEXT,
   enrich_key       TEXT,
-  enrich_attempted_at INTEGER,
+  enrich_attempted_at INTEGER, -- set back in time after a failure that is to be retried sooner
   started_at       INTEGER,
   last_activity_at INTEGER,
   user_turns       INTEGER NOT NULL DEFAULT 0,
@@ -106,14 +104,9 @@ CREATE TABLE session (
   -- entry may have no known window and silently fall back to the default 200k limit,
   -- reporting a 213k peak as 100% of a 1M window.
   peak_model       TEXT,
-  final_context    INTEGER NOT NULL DEFAULT 0,
   output_tokens    INTEGER NOT NULL DEFAULT 0,
-  input_tokens     INTEGER NOT NULL DEFAULT 0,
-  cache_read       INTEGER NOT NULL DEFAULT 0,
-  cache_creation   INTEGER NOT NULL DEFAULT 0,
   models           TEXT NOT NULL DEFAULT '[]',
   rollup_calls     INTEGER NOT NULL DEFAULT 0,
-  rollup_peak      INTEGER NOT NULL DEFAULT 0,
   rollup_output    INTEGER NOT NULL DEFAULT 0,
   agent_count      INTEGER NOT NULL DEFAULT 0,
   -- Estimated USD: request.cost_usd summed, stored here so the table can sort on it.
@@ -128,10 +121,8 @@ CREATE TABLE agent (
   agent_id         TEXT PRIMARY KEY,
   session_id       TEXT NOT NULL,
   parent_agent_id  TEXT,
-  spawn_depth      INTEGER NOT NULL DEFAULT 1,
   agent_type       TEXT,
   description      TEXT,
-  tool_use_id      TEXT,
   started_at       INTEGER,
   last_activity_at INTEGER,
   api_calls        INTEGER NOT NULL DEFAULT 0,
@@ -142,13 +133,14 @@ CREATE INDEX agent_session ON agent(session_id);
 
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 
--- Prompt lines that recur verbatim across many sessions. Automated harnesses open every
+-- Prompt lines that recur across many sessions, stored with their ids masked. Automated harnesses open every
 -- session with the same preamble, which makes it useless as a title; this table is how we
 -- learn that from the data instead of hardcoding any particular tool's wording.
-CREATE TABLE boilerplate (line TEXT PRIMARY KEY, sessions INTEGER NOT NULL);
+CREATE TABLE boilerplate (line TEXT PRIMARY KEY);
 `;
 
-export function openDb(path: string): DB {
+/** Open a database that only this user can read. */
+export function openFile(path: string): DB {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const db = new Database(path);
   // It holds prompt text, which ~/.claude keeps private to the user. SQLite gives new side
@@ -156,7 +148,11 @@ export function openDb(path: string): DB {
   for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) chmodSync(file, 0o600);
   db.pragma("journal_mode = WAL");
   db.pragma("synchronous = NORMAL");
+  return db;
+}
 
+export function openDb(path: string): DB {
+  const db = openFile(path);
   const version = (db.pragma("user_version", { simple: true }) as number) ?? 0;
   if (version !== SCHEMA_VERSION) {
     carryTitles(db);
@@ -212,6 +208,16 @@ export function restoreTitles(db: DB): void {
   }
 }
 
+/** Rows of `session` by id, read in chunks because SQLite caps bound parameters. */
+export function sessionsById<T>(db: DB, columns: string, ids: string[]): T[] {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += 500) {
+    const slice = ids.slice(i, i + 500);
+    out.push(...(db.prepare(`SELECT ${columns} FROM session WHERE session_id IN (${slice.map(() => "?").join(",")})`).all(...slice) as T[]));
+  }
+  return out;
+}
+
 export interface FileState {
   path: string;
   size: number;
@@ -239,16 +245,15 @@ export function insertRequests(
   const stmt = db.prepare(`
     INSERT OR IGNORE INTO request
       (message_id, session_id, agent_id, source_file, ts, model, input_tokens, cache_read,
-       cache_creation, cache_creation_5m, cache_creation_1h, output_tokens, thinking_tokens,
-       context_tokens, stop_reason, service_tier, speed, inference_geo, web_search_requests,
-       effort, cost_usd)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       cache_creation, cache_creation_5m, cache_creation_1h, output_tokens,
+       context_tokens, speed, inference_geo, web_search_requests, effort, cost_usd)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
   `);
   for (const r of requests) {
     stmt.run(
       r.messageId, sessionId, agentId, file, r.ts, r.model,
       r.inputTokens, r.cacheRead, r.cacheCreation, r.cacheCreation5m, r.cacheCreation1h,
-      r.outputTokens, r.thinkingTokens, r.contextTokens, r.stopReason, r.serviceTier,
+      r.outputTokens, r.contextTokens,
       r.speed, r.inferenceGeo, r.webSearchRequests, r.effort, costOf(r, cfg),
     );
   }
@@ -341,32 +346,22 @@ export function recomputeSession(db: DB, sessionId: string): void {
   const own = db.prepare(`
     SELECT COUNT(*) AS calls, COALESCE(MAX(context_tokens),0) AS peak,
            COALESCE(SUM(output_tokens),0) AS output,
-           COALESCE(SUM(input_tokens),0) AS input_sum,
-           COALESCE(SUM(cache_read),0) AS cache_read_sum,
-           COALESCE(SUM(cache_creation),0) AS cache_creation_sum,
            MIN(ts) AS first_ts, MAX(ts) AS last_ts
     FROM request WHERE session_id = ? AND agent_id IS NULL
   `).get(sessionId) as {
     calls: number; peak: number; output: number;
-    input_sum: number; cache_read_sum: number; cache_creation_sum: number;
     first_ts: number | null; last_ts: number | null;
   };
 
   const roll = db.prepare(`
-    SELECT COUNT(*) AS calls, COALESCE(MAX(context_tokens),0) AS peak,
-           COALESCE(SUM(output_tokens),0) AS output
+    SELECT COUNT(*) AS calls, COALESCE(SUM(output_tokens),0) AS output
     FROM request WHERE session_id = ?
-  `).get(sessionId) as { calls: number; peak: number; output: number };
+  `).get(sessionId) as { calls: number; output: number };
 
   const peak = db.prepare(`
     SELECT model FROM request
     WHERE session_id = ? AND agent_id IS NULL ORDER BY context_tokens DESC, rowid ASC LIMIT 1
   `).get(sessionId) as { model: string | null } | undefined;
-
-  const finalCtx = db.prepare(`
-    SELECT context_tokens FROM request
-    WHERE session_id = ? AND agent_id IS NULL ORDER BY ts DESC, rowid DESC LIMIT 1
-  `).get(sessionId) as { context_tokens: number } | undefined;
 
   const models = db.prepare(`
     SELECT DISTINCT model FROM request WHERE session_id = ? AND model IS NOT NULL
@@ -387,9 +382,8 @@ export function recomputeSession(db: DB, sessionId: string): void {
 
   db.prepare(`
     UPDATE session SET
-      api_calls = ?, peak_context = ?, output_tokens = ?, final_context = ?, peak_model = ?,
-      input_tokens = ?, cache_read = ?, cache_creation = ?,
-      models = ?, rollup_calls = ?, rollup_peak = ?, rollup_output = ?, agent_count = ?,
+      api_calls = ?, peak_context = ?, output_tokens = ?, peak_model = ?,
+      models = ?, rollup_calls = ?, rollup_output = ?, agent_count = ?,
       cost_usd = ?, rollup_cost_usd = ?,
       started_at = CASE
         WHEN ? IS NULL THEN started_at
@@ -401,10 +395,9 @@ export function recomputeSession(db: DB, sessionId: string): void {
         ELSE MAX(last_activity_at, ?) END
     WHERE session_id = ?
   `).run(
-    own.calls, own.peak, own.output, finalCtx?.context_tokens ?? 0, peak?.model ?? null,
-    own.input_sum, own.cache_read_sum, own.cache_creation_sum,
+    own.calls, own.peak, own.output, peak?.model ?? null,
     JSON.stringify(models.map((m) => m.model)),
-    roll.calls, roll.peak, roll.output, agents.n,
+    roll.calls, roll.output, agents.n,
     cost.own, cost.rollup,
     own.first_ts, own.first_ts, own.first_ts,
     own.last_ts, own.last_ts, own.last_ts,
@@ -426,11 +419,12 @@ export function recomputeAgent(db: DB, agentId: string): void {
 }
 
 /**
- * Recompute the boilerplate line set: lines that open at least `minSessions` different
+ * Recompute the boilerplate line set: lines that open at least five different
  * sessions and at least 1% of them. Both thresholds matter — the count keeps small corpora
  * from flagging a line the user happened to repeat, the ratio keeps large ones honest.
+ * Lines are compared, and stored, with their ids masked.
  */
-export function recomputeBoilerplate(db: DB, minSessions = 5): void {
+export function recomputeBoilerplate(db: DB): void {
   const rows = db.prepare("SELECT first_prompt FROM session WHERE first_prompt IS NOT NULL").all() as {
     first_prompt: string;
   }[];
@@ -439,16 +433,16 @@ export function recomputeBoilerplate(db: DB, minSessions = 5): void {
     // Only the opening lines can be preamble; a repeated line deep in a prompt is content.
     const head = row.first_prompt
       .split("\n")
-      .map((l) => l.trim())
+      .map((l) => maskIds(l.trim()))
       .filter((l) => l.length > 0)
-      .slice(0, 5);
+      .slice(0, 10);
     for (const line of new Set(head)) counts.set(line, (counts.get(line) ?? 0) + 1);
   }
-  const floor = Math.max(minSessions, Math.ceil(rows.length * 0.01));
+  const floor = Math.max(5, Math.ceil(rows.length * 0.01));
   db.prepare("DELETE FROM boilerplate").run();
-  const insert = db.prepare("INSERT OR REPLACE INTO boilerplate (line, sessions) VALUES (?,?)");
+  const insert = db.prepare("INSERT INTO boilerplate (line) VALUES (?)");
   for (const [line, n] of counts) {
-    if (n >= floor) insert.run(line, n);
+    if (n >= floor) insert.run(line);
   }
 }
 

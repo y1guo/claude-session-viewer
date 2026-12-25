@@ -72,15 +72,20 @@ export PATH="$(dirname "$AGENT_NODE"):$PATH"
 if [ "$DRY_RUN" -eq 0 ]; then
   echo "Installing dependencies (npm ci) in $REPO_DIR …"
   ( cd "$REPO_DIR" && npm ci ) || { echo "ERROR: npm ci failed" >&2; exit 1; }
+  # A native module that does not fit this Node ends the process on load, not the install.
+  ( cd "$REPO_DIR" && node -e 'new (require("better-sqlite3"))(":memory:")' ) || {
+    echo "ERROR: better-sqlite3 does not load in $(node --version); the running viewer was not restarted" >&2; exit 1; }
   echo "Building the UI …"
   ( cd "$REPO_DIR" && npm run build ) || { echo "ERROR: npm run build failed" >&2; exit 1; }
 fi
 if [ "$DRY_RUN" -eq 0 ] && [ ! -e "$TSX_BIN" ]; then
   echo "ERROR: $TSX_BIN missing after install" >&2; exit 1
 fi
-if [ "$DRY_RUN" -eq 0 ] && [ ! -e "$REPO_DIR/dist/web/index.html" ]; then
-  echo "ERROR: $REPO_DIR/dist/web/index.html missing after build" >&2; exit 1
-fi
+for page in web next; do
+  if [ "$DRY_RUN" -eq 0 ] && [ ! -e "$REPO_DIR/dist/$page/index.html" ]; then
+    echo "ERROR: $REPO_DIR/dist/$page/index.html missing after build" >&2; exit 1
+  fi
+done
 
 # 2. Log directory.
 mkdir -p "$LOG_DIR" || { echo "ERROR: cannot create $LOG_DIR" >&2; exit 1; }
@@ -168,4 +173,4 @@ echo "Logs: $STDOUT_LOG"
 echo "The first index of a large history takes ~35s; the page is served immediately after."
 echo
 echo "launchd does not rotate the backstop logs. To cap them (sudo):"
-echo "  sudo cp \"$SCRIPT_DIR/$LABEL.newsyslog.conf\" /etc/newsyslog.d/$LABEL.conf"
+echo "  sed 's|__HOME__|$HOME|; s|__OWNER__|$(id -u):$(id -g)|' \"$SCRIPT_DIR/$LABEL.newsyslog.conf\" | sudo tee /etc/newsyslog.d/$LABEL.conf"

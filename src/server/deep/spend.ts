@@ -1,6 +1,7 @@
+import type { Config } from "../config.js";
 import type { DB } from "../db.js";
 import type { CauseSplit, SpendResponse } from "../../shared/deep.js";
-import { addSplit, contextOf, copies, localDay, redoOf, setupPrice, splitCost, sum, type CallDbRow, type Config, type FileRow } from "./calls.js";
+import { addSplit, contextOf, copies, localDay, redoOf, setupPrice, splitCost, sum, type CallDbRow, type FileRow } from "./calls.js";
 import type { DeepDb } from "./store.js";
 
 /** What the calls between two moments cost, and what each amount went to. In all sessions, or in one with its agents, or in one agent. */

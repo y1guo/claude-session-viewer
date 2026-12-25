@@ -1,7 +1,6 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import type { Config } from "./config.js";
-import { loadConfig } from "./config.js";
 import { groupFor } from "./group.js";
 import { parseFile } from "./parse.js";
 import { projectsDir } from "./paths.js";
@@ -30,6 +29,7 @@ import {
   repriceRequests,
   resetAccumulators,
   restoreTitles,
+  sessionsById,
   setMeta,
 } from "./db.js";
 
@@ -51,8 +51,6 @@ export interface Target {
 interface AgentMeta {
   agentType?: string;
   description?: string;
-  toolUseId?: string;
-  spawnDepth?: number;
   parentAgentId?: string;
 }
 
@@ -63,16 +61,15 @@ interface AgentMeta {
  */
 export function findTranscripts(root: string): Target[] {
   const out: Target[] = [];
-  let entries: { name: string; parentPath: string; isFile(): boolean }[];
+  let entries: Dirent[];
   try {
-    entries = readdirSync(root, { recursive: true, withFileTypes: true }) as never;
+    entries = readdirSync(root, { recursive: true, withFileTypes: true });
   } catch {
     return out;
   }
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
-    const dir = entry.parentPath ?? root;
-    const target = describe(join(dir, entry.name));
+    const target = describe(join(entry.parentPath, entry.name));
     if (target) out.push(target);
   }
   return out;
@@ -110,19 +107,14 @@ function readAgentMeta(transcriptPath: string): AgentMeta {
 
 function upsertAgent(db: DB, agentId: string, sessionId: string, meta: AgentMeta): void {
   db.prepare(`
-    INSERT INTO agent (agent_id, session_id, parent_agent_id, spawn_depth, agent_type, description, tool_use_id)
-    VALUES (?,?,?,?,?,?,?)
+    INSERT INTO agent (agent_id, session_id, parent_agent_id, agent_type, description)
+    VALUES (?,?,?,?,?)
     ON CONFLICT(agent_id) DO UPDATE SET
       session_id = excluded.session_id,
       parent_agent_id = COALESCE(excluded.parent_agent_id, agent.parent_agent_id),
-      spawn_depth = excluded.spawn_depth,
       agent_type = COALESCE(excluded.agent_type, agent.agent_type),
-      description = COALESCE(excluded.description, agent.description),
-      tool_use_id = COALESCE(excluded.tool_use_id, agent.tool_use_id)
-  `).run(
-    agentId, sessionId, meta.parentAgentId ?? null, meta.spawnDepth ?? 1,
-    meta.agentType ?? null, meta.description ?? null, meta.toolUseId ?? null,
-  );
+      description = COALESCE(excluded.description, agent.description)
+  `).run(agentId, sessionId, meta.parentAgentId ?? null, meta.agentType ?? null, meta.description ?? null);
 }
 
 /**
@@ -314,7 +306,7 @@ function repriceAll(db: DB, cfg: Config): number {
  * Full sweep: stat every transcript, parse what changed, prune what disappeared.
  * Unchanged files cost one stat, so a repeat pass over ~6k files is a few hundred ms.
  */
-export function indexOnce(db: DB, cfg: Config = loadConfig()): IndexResult {
+export function indexOnce(db: DB, cfg: Config): IndexResult {
   const started = Date.now();
   const targets = findTranscripts(projectsDir());
   const known = getFileStates(db);
@@ -341,12 +333,11 @@ export function indexOnce(db: DB, cfg: Config = loadConfig()): IndexResult {
 /**
  * Index only the transcripts of currently-running sessions.
  *
- * Watching the whole tree is not viable: there are ~1,900 project directories and
- * chokidar v4 has no fsevents backend, so a recursive watch opens a descriptor per
- * directory and dies with EMFILE on macOS. Live sessions are the only ones changing
- * second to second, so poll those directly and leave the rest to the periodic sweep.
+ * They are the only ones changing second to second, so they are polled directly and the rest
+ * is left to the periodic sweep. A recursive watch is not viable: it can open a descriptor per
+ * directory, and with ~1,900 of them it dies with EMFILE on macOS.
  */
-export function indexSessions(db: DB, sessionIds: string[], cfg: Config = loadConfig()): IndexResult {
+export function indexSessions(db: DB, sessionIds: string[], cfg: Config): IndexResult {
   const started = Date.now();
   if (sessionIds.length === 0) return { scanned: 0, parsed: 0, removed: 0, ms: 0 };
 
@@ -385,25 +376,7 @@ function subagentFiles(mainTranscript: string): string[] {
 /** Group labels are stored so SQL can filter on them; recompute when config changes. */
 export function applyGroups(db: DB, cfg: Config, only?: Set<string>): void {
   const stmt = db.prepare("UPDATE session SET project_group = ? WHERE session_id = ?");
-  const apply = (rows: { session_id: string; cwd: string | null }[]): void => {
-    for (const row of rows) stmt.run(groupFor(row.cwd, cfg), row.session_id);
-  };
-
-  if (!only) {
-    apply(db.prepare("SELECT session_id, cwd FROM session").all() as { session_id: string; cwd: string | null }[]);
-    return;
-  }
-  if (only.size === 0) return;
-
-  // SQLite caps bound parameters (999 by default), so read the ids in chunks.
-  const ids = [...only];
-  const CHUNK = 500;
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    const slice = ids.slice(i, i + CHUNK);
-    apply(
-      db
-        .prepare(`SELECT session_id, cwd FROM session WHERE session_id IN (${slice.map(() => "?").join(",")})`)
-        .all(...slice) as { session_id: string; cwd: string | null }[],
-    );
-  }
+  type Row = { session_id: string; cwd: string | null };
+  const rows = only ? sessionsById<Row>(db, "session_id, cwd", [...only]) : (db.prepare("SELECT session_id, cwd FROM session").all() as Row[]);
+  for (const row of rows) stmt.run(groupFor(row.cwd, cfg), row.session_id);
 }

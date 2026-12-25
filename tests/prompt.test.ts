@@ -40,6 +40,11 @@ describe("firstSentence", () => {
     const long = "Draw round 6 of the icon with the local tool (its built-in image model, three sizes each) and then put every sketch side by side for review";
     expect(firstSentence(long)).toBe("Draw round 6 of the icon with the local tool");
   });
+
+  it("cuts only long text, and only at a usable sentence", () => {
+    expect(firstSentence("Short. Two sentences.")).toBe("Short. Two sentences.");
+    expect(firstSentence(`Rewrite the settings page. ${"More detail follows here ".repeat(5)}`)).toBe("Rewrite the settings page");
+  });
 });
 
 describe("hostile or odd prompts", () => {
@@ -63,13 +68,6 @@ describe("headline", () => {
 
   it("skips boilerplate, fences and quotes, and drops Markdown", () => {
     expect(headline("You are an agent.\n> quoted\n## Fix **login**", new Set(["You are an agent."]))).toBe("Fix login");
-  });
-});
-
-describe("firstSentence", () => {
-  it("cuts only long text, and only at a usable sentence", () => {
-    expect(firstSentence("Short. Two sentences.")).toBe("Short. Two sentences.");
-    expect(firstSentence(`Rewrite the settings page. ${"More detail follows here ".repeat(5)}`)).toBe("Rewrite the settings page");
   });
 });
 

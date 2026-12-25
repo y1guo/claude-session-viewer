@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { streamText } from "hono/streaming";
-import { closeSync, openSync, readSync } from "node:fs";
+import { closeSync, openSync } from "node:fs";
 import { contextLimitFor, loadConfig } from "../config.js";
 import type { DB } from "../db.js";
 import type { Target } from "../indexer.js";
@@ -12,23 +12,13 @@ import type {
 import { contextOf, copies, divide, localDay, redoOf, splitCost, sum, type CallDbRow, type FileRow } from "./calls.js";
 import type { Deep } from "./client.js";
 import { metricsOf } from "./metrics.js";
-import { nextList, oneLine, partsOf } from "./parser.js";
+import { nextList, oneLine, partsOf, readLine } from "./parser.js";
 import { scaleOf } from "./scale.js";
 import { setupOf } from "./setup.js";
 import { spendOf } from "./spend.js";
 import type { DeepDb } from "./store.js";
 
-const infoOf = (f: FileRow): FileInfo => ({ id: f.id, path: f.path, sessionId: f.session_id, agentId: f.agent_id, size: f.size, lines: f.lines });
-function readLine(fd: number, off: number, len: number): string {
-  const buf = Buffer.allocUnsafe(len);
-  let got = 0;
-  while (got < len) {
-    const n = readSync(fd, buf, got, len - got, off + got);
-    if (n <= 0) break;
-    got += n;
-  }
-  return buf.toString("utf8", 0, got);
-}
+const infoOf = (f: FileRow): FileInfo => ({ id: f.id, path: f.path, size: f.size, lines: f.lines });
 
 /** One readable line about a record, built from its own fields. */
 function summarize(raw: string): string {
@@ -106,7 +96,7 @@ export function createDeepRoutes(index: DB, deep: Deep): Hono {
     const tools = (db.prepare("SELECT id, name, label, seq, line, result_line AS resultLine, start, end, error, tokens FROM tool WHERE file_id = ? ORDER BY line").all(file.id) as (Omit<DeepTool, "error"> & { error: number })[])
       .map((t): DeepTool => ({ ...t, error: t.error === 1 }));
     const events = db.prepare("SELECT line, kind, ts, seq, label FROM event WHERE file_id = ? ORDER BY line").all(file.id) as DeepEvent[];
-    return c.json({ file: infoOf(file), files: files.map(infoOf), scale: scaleOf(db), calls, tools, events } satisfies ReplayResponse);
+    return c.json({ file: infoOf(file), scale: scaleOf(db), calls, tools, events } satisfies ReplayResponse);
   });
 
   /** Everything the model was sent in one call, part by part. */
@@ -118,7 +108,7 @@ export function createDeepRoutes(index: DB, deep: Deep): Hono {
     const total = contextOf(call);
     if (call.req === null) return c.json({ recorded: false, missing: 0, messages: 0, total, parts: [] } satisfies ContextResponse);
 
-    interface ReqDb { idx: number; line: number; base: number | null; keep: number; tail: string; shape: string }
+    interface ReqDb { idx: number; base: number | null; keep: number; tail: string; shape: string }
     const reqAt = db.prepare("SELECT * FROM req WHERE file_id = ? AND idx = ?");
     const chain: ReqDb[] = [];
     for (let at: number | null = call.req; at !== null; ) {
@@ -134,7 +124,7 @@ export function createDeepRoutes(index: DB, deep: Deep): Hono {
 
     const msgAt = db.prepare("SELECT role, lines, form FROM msg WHERE file_id = ? AND idx = ?");
     const lineAt = db.prepare("SELECT off, len FROM line WHERE file_id = ? AND n = ?");
-    const shape = db.prepare("SELECT line, sys, tools, detail FROM shape WHERE file_id = ? AND hash = ?").get(file.id, chain[0]?.shape) as { line: number; sys: number; tools: number; detail: string } | undefined;
+    const shape = db.prepare("SELECT line, sys, detail FROM shape WHERE file_id = ? AND hash = ?").get(file.id, chain[0]?.shape) as { line: number; sys: number; detail: string } | undefined;
     const raw: (Omit<ContextPart, "tokens"> & { chars: number })[] = [];
     if (shape) {
       raw.push({ layer: 0, type: "system", chars: shape.sys, preview: "Claude Code’s own instructions", line: shape.line });
@@ -253,8 +243,8 @@ export function createDeepRoutes(index: DB, deep: Deep): Hono {
     const from = Number(c.req.query("from")) || to - 6 * 3_600_000;
     const ids = (index.prepare("SELECT session_id FROM session WHERE last_activity_at >= ?").pluck().all(from) as string[]);
     const live = [...readLiveSessions().keys()];
-    await freshen([...new Set([...live, ...ids])]);
     const want = new Set([...live, ...ids]);
+    await freshen([...want]);
     const lanes: Lane[] = [];
     for (const id of want) {
       const file = filesOf(db, id).find((f) => f.agent_id === null);

@@ -35,7 +35,7 @@ function fillTemplate(template: string, groups: Record<string, string | undefine
  * A single segment (rather than `parent/child`) is deliberate — it keeps the label stable
  * whether a session ran in a checkout at `~/GitHub/Org/repo` or in a throwaway workspace
  * at `.../<task-id>/workdir/repo`, so both land in the same group instead of splitting.
- * Users who want `Org/repo` precision add a rule in config (§4.3).
+ * Users who want `Org/repo` precision add a rule in config (design §4.3).
  */
 export function autoGroup(cwd: string): string {
   const segments = cwd.split(sep).filter(Boolean);

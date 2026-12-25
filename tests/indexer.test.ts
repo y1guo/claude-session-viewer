@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDb, recomputeBoilerplate, getBoilerplate, type DB } from "../src/server/db.js";
+import { titleFor } from "../src/server/title.js";
 import { indexOnce, indexSessions } from "../src/server/indexer.js";
 import { defaultConfig, type Config } from "../src/server/config.js";
 
@@ -298,15 +299,19 @@ describe("indexOnce", () => {
     expect(row.last_activity_at).toBe(Date.parse("2026-09-01T10:05:00.000Z"));
   });
 
-  it("leaves last activity NULL rather than 0 when a session has no assistant record", () => {
-    // 0 would survive `COALESCE(last_activity_at, 0) >= from` and hide the session from
-    // every date filter; NULL sorts last instead.
+  it("dates a session by its prompt before any reply arrives", () => {
     writeFileSync(join(projectDir(), "sess-new.jsonl"), line(userTurn("sess-new", "2026-09-01T10:00:00.000Z", "just started")));
     indexOnce(db, defaultConfig);
     const row = db.prepare("SELECT last_activity_at FROM session WHERE session_id='sess-new'").get() as {
       last_activity_at: number | null;
     };
     expect(row.last_activity_at).toBe(Date.parse("2026-09-01T10:00:00.000Z"));
+  });
+
+  it("leaves last activity NULL, not 0, when no record has a date", () => {
+    writeFileSync(join(projectDir(), "sess-undated.jsonl"), line({ type: "user", sessionId: "sess-undated", message: { content: "hello" } }));
+    indexOnce(db, defaultConfig);
+    expect(db.prepare("SELECT last_activity_at AS at FROM session WHERE session_id='sess-undated'").get()).toEqual({ at: null });
   });
 
   it("skips an unreadable file instead of losing the whole pass", () => {
@@ -395,6 +400,25 @@ describe("boilerplate detection", () => {
     const boilerplate = getBoilerplate(db);
     expect(boilerplate.has("You are an automated agent.")).toBe(true);
     expect(boilerplate.has("Task 3")).toBe(false);
+  });
+
+  it("learns a line that differs only in an id, so the title is what someone wrote", () => {
+    const prompt = (i: number): string => {
+      const id = `01a2998f-3ec5-7830-8328-${String(i).padStart(12, "0")}`;
+      return `Your issue is: ${id}\nRead the issue with \`tool get ${id} --json\` first.\n[NEW COMMENT]\n> Please fix item ${i}`;
+    };
+    for (let i = 0; i < 8; i++) db.prepare("INSERT INTO session (session_id, first_prompt) VALUES (?,?)").run(`s${i}`, prompt(i));
+    recomputeBoilerplate(db);
+    const inputs = { aiTitle: null, enrichedTitle: null, firstPrompt: prompt(3), prLink: null, cwd: null, sessionId: "s3" };
+    expect(titleFor(inputs, defaultConfig, { boilerplate: getBoilerplate(db) })).toBe("Please fix item 3");
+  });
+
+  it("keeps a prompt as the title when an id is all that sets it apart", () => {
+    const prompt = (i: number): string => `Review commit 3f2a9c1${i}`;
+    for (let i = 0; i < 8; i++) db.prepare("INSERT INTO session (session_id, first_prompt) VALUES (?,?)").run(`s${i}`, prompt(i));
+    recomputeBoilerplate(db);
+    const inputs = { aiTitle: null, enrichedTitle: null, firstPrompt: prompt(3), prLink: null, cwd: "/w/app", sessionId: "s3" };
+    expect(titleFor(inputs, defaultConfig, { boilerplate: getBoilerplate(db) })).toBe("Review commit 3f2a9c13");
   });
 
   it("drops a saved name that repeated the generated title once that title changes", () => {

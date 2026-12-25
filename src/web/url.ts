@@ -5,6 +5,14 @@ export type View = "sessions" | "map" | "timeline" | "insights";
 export const VIEWS: readonly View[] = ["sessions", "map", "timeline", "insights"];
 export const VIEW_LABEL: Record<View, string> = { sessions: "Sessions", map: "Map", timeline: "Timeline", insights: "Insights" };
 
+export type Params = Record<string, string | number | null | undefined>;
+/** The part of an address after the path, without the params that say nothing. */
+export function query(params: Params): string {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined && v !== "") p.set(k, String(v));
+  return p.size ? `?${p}` : "";
+}
+
 export interface UrlState {
   view: View;
   range: string;
@@ -33,15 +41,9 @@ export function parseUrl(pathname: string, search: string): UrlState {
 }
 
 export function toUrl(s: UrlState): string {
-  const p = new URLSearchParams();
-  if (s.range !== DEFAULTS.range) p.set("range", s.range);
-  if (s.group) p.set("folder", s.group);
-  if (s.q) p.set("q", s.q);
-  if (s.sort !== DEFAULTS.sort) p.set("sort", s.sort);
-  if (s.dir !== DEFAULTS.dir) p.set("dir", s.dir);
-  if (s.session) p.set("session", s.session);
-  const query = p.toString();
-  return `/${s.view === "sessions" ? "" : s.view}${query ? `?${query}` : ""}`;
+  const changed = (key: "range" | "sort" | "dir"): string | null => (s[key] === DEFAULTS[key] ? null : s[key]);
+  const params = { range: changed("range"), folder: s.group, q: s.q, sort: changed("sort"), dir: changed("dir"), session: s.session };
+  return `/${s.view === "sessions" ? "" : s.view}${query(params)}`;
 }
 
 const listeners = new Set<() => void>();

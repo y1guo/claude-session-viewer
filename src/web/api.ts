@@ -1,16 +1,10 @@
 import { createContext, useCallback, useEffect, useState } from "react";
 import type { StatsResponse } from "../shared/stats.js";
 import type { LineageResponse, SessionDetailResponse, SessionsResponse, TimelineResponse, UiConfig } from "../shared/types.js";
-
-type Params = Record<string, string | number | null | undefined>;
+import { query, type Params } from "./url.js";
 
 export async function get<T>(path: string, params: Params = {}): Promise<T> {
-  const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) {
-    if (v !== null && v !== undefined && v !== "") p.set(k, String(v));
-  }
-  const query = p.toString();
-  const res = await fetch(`/api/${path}${query ? `?${query}` : ""}`).catch(() => {
+  const res = await fetch(`/api/${path}${query(params)}`).catch(() => {
     throw new Error("The viewer is not responding. Check that it is still running.");
   });
   if (res.status === 404) throw new Error("This is not in the index. Its transcript may have been deleted from this computer.");
@@ -61,7 +55,6 @@ export function useLoad<T>(key: string, load: () => Promise<T>, tick = 0): Loade
       current = false;
     };
     // `load` closes over nothing that `key` does not name.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, tick, attempt]);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   return { data: state.data, error: state.error, stale: state.key !== key, retry };

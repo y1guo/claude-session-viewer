@@ -1,9 +1,4 @@
-import { DEFAULTS, parseUrl, toUrl } from "./url.js";
-
-const query = (params: Record<string, string>): string => {
-  const p = new URLSearchParams(Object.entries(params).filter(([, v]) => v));
-  return p.size ? `?${p}` : "";
-};
+import { DEFAULTS, parseUrl, query, toUrl } from "./url.js";
 
 /** The page of the new version that shows what this address of the classic one shows. */
 export function newUrl(address: string): string {

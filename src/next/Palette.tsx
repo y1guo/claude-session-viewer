@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SearchHit } from "../shared/deep.js";
 import { useApp } from "./data.js";
 import { hasWords, relative, wordsOf } from "./format.js";
+import { FOOT, NAV } from "./pages.js";
 import { go, sessionUrl, urlOf } from "./route.js";
 import { useDialog } from "./Source.js";
 
@@ -47,8 +48,6 @@ export function useSearch(q: string, file: number | null, on: boolean): Search {
   return state;
 }
 
-const PAGES: [string, string, string][] = [["Now", "", "What is open and what happened today"], ["Sessions", "sessions", "Every session"], ["Map", "map", "Which session started which"], ["Spend", "spend", "What the money went to"], ["Overhead", "setup", "What every call carries"], ["Settings", "settings", "Style, light or dark, refresh and interpretations"], ["Guide", "guide", "What the words, colors and drawings mean"]];
-
 export function Palette({ open, onClose }: { open: boolean; onClose: () => void }): JSX.Element {
   const { sessions, byId } = useApp();
   const ref = useDialog(open);
@@ -63,7 +62,7 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
 
   const words = wordsOf(q);
   const has = (s: string): boolean => hasWords(s, words);
-  const pages = PAGES.filter(([name, , what]) => has(`${name} ${what}`)).map(([name, path, what]) => ({ key: `p${path}`, group: "Pages", url: urlOf(path), main: <b>{name}</b>, side: what }));
+  const pages = [...NAV, ...FOOT].filter(({ name, what }) => has(`${name} ${what}`)).map(({ name, path, what }) => ({ key: `p${path}`, group: "Pages", url: urlOf(path), main: <b>{name}</b>, side: what }));
   const named = sessions.filter((s) => has(`${s.title} ${s.projectGroup} ${s.sessionId}`)).slice(0, words.length ? 8 : 6)
     .map((s) => ({ key: s.sessionId, group: words.length ? "Sessions" : "Recent sessions", url: sessionUrl(s.sessionId), main: <b>{s.title}</b>, side: relative(s.lastActivityAt) }));
   const records = found.hits.slice(0, 60).map((h) => ({

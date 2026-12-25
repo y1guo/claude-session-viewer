@@ -1,9 +1,10 @@
 import { useMemo } from "react";
-import type { Lane, LanesResponse, MetricsResponse } from "../../shared/deep.js";
+import type { DaysResponse, Lane, LanesResponse, MetricsResponse } from "../../shared/deep.js";
 import type { SessionRow } from "../../shared/types.js";
+import { isOpen } from "../../web/tree.js";
 import { useApi, useApp, type Source } from "../data.js";
 import { TERMS } from "../glossary.js";
-import { clock, relative, toolName, usd } from "../format.js";
+import { clock, relative, sum, toolName, usd } from "../format.js";
 import { metricFigures, MetricHeads, Metrics } from "../Metrics.js";
 import { setParams, useRoute } from "../route.js";
 import { Empty, Fact, Head, LaneShape, Loading, Problem, Say, scaleText, Segments, sessionLink, SourceButton, State } from "../ui.js";
@@ -40,19 +41,19 @@ export function Now(): JSX.Element {
   const metrics = useApi<MetricsResponse>("next/metrics", true);
   const midnight = new Date(refresh.at).setHours(0, 0, 0, 0);
 
-  const open = sessions.filter((s) => s.live !== "ended" && s.live !== "recent");
+  const open = sessions.filter(isOpen);
   const busy = open.filter((s) => s.live === "busy").length;
   const idle = open.filter((s) => s.live === "idle").length;
   const today = sessions.filter((s) => (s.lastActivityAt ?? 0) >= midnight);
-  const spent = useApi<{ days: { day: number; cost: number[] }[] }>(showCost ? "next/days?days=1" : null, true).data?.days.at(-1)?.cost.reduce((a, b) => a + b, 0);
+  const lastDay = useApi<DaysResponse>(showCost ? "next/days?days=1" : null, true).data?.days.at(-1);
+  const spent = lastDay && sum(lastDay.cost);
 
   const rows = useMemo(() => (d?.lanes ?? []).flatMap((lane) => {
     const s = byId.get(lane.sessionId);
     return s ? [{ lane, s }] : [];
   }).sort((a, b) => (b.s.lastActivityAt ?? 0) - (a.s.lastActivityAt ?? 0)), [d, byId]);
-  const isOpen = new Set(open.map((s) => s.sessionId));
-  const live = rows.filter(({ s }) => isOpen.has(s.sessionId));
-  const closed = rows.filter(({ s, lane }) => !isOpen.has(s.sessionId) && lane.points.length);
+  const live = rows.filter(({ s }) => isOpen(s));
+  const closed = rows.filter(({ s, lane }) => !isOpen(s) && lane.points.length);
 
   return (
     <>

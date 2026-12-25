@@ -1,9 +1,9 @@
 # Claude Code Session Viewer — Design Doc
 
-Status: **M1 implemented** (2026-09-01) · Author: drafted with Claude Opus 5
-Repo decision: **resolved — new repo** (`y1guo/claude-session-viewer`), see §2.
-Sections marked *(as built)* were revised after implementation, where measurement
-contradicted the original plan. §8 says which milestones are done.
+Drafted 2026-09-01, before the first line of code, and kept up to date since. Sections marked
+*(as built)* were revised where measurement contradicted the plan; those marked dropped or
+replaced say what came instead. §1 to §9 cover the index and the classic interface at `/`,
+§12 the links between sessions, §13 the interface at `/next`.
 
 A localhost web service that indexes `~/.claude/` and shows every Claude Code session:
 sortable table, subagent hierarchy, live/idle status, timeline visualization, and
@@ -135,39 +135,18 @@ Identity that *is* recoverable, in priority order (this is the title ladder in �
 
 **None of this belongs in the core.** This tool is intended to be usable by people who
 have never heard of Multica, so every fact above is expressed as *configuration and an
-optional enricher plugin* (§4.5), never as branching inside the indexer. The core sees a
+optional enricher plugin* (§4.4), never as branching inside the indexer. The core sees a
 boilerplate-stripping regex and a title-extraction pattern; it does not know what
-Multica is. The `multica` CLI is not required, and is not installed on this machine
-today.
+Multica is. The `multica` CLI is not required.
 
 ---
 
 ## 2. Which repo? — **new repo** (decided)
 
-**Resolved 2026-09-01: new repo.** `y1guo/claude-session-viewer`, cloned to
-`~/GitHub/y1guo/claude-session-viewer`. The rationale is kept below as a record of why.
-
-`coding-agent-configs` is a *declarative config* repo. `setup.sh` symlinks its contents
-into `~/.claude/`; everything in it is prompts, settings, hooks, and small launchd glue.
-The one service precedent — `launchd/scheduler` — is ~200 lines of `tsx` that exists to
-run the configs. A web app is a different animal: a `package.json` dependency tree, a
-Vite build, a frontend, its own tests and release cadence. Dropped in here it would
-outweigh everything else in the repo by an order of magnitude and make `setup.sh`'s
-"symlink these files" model incoherent.
-
-Two more reasons:
-- **Zero coupling.** The viewer reads `~/.claude/projects/**`. It does not read one file
-  from this repo. Nothing forces them to share a history.
-- **Shareable.** This tool is generically useful to any Claude Code user; the configs
-  are personal. Separate repos let the viewer be public without auditing personal prompts.
-
-Cost of splitting: two clones on a new machine. Mitigate by adding one line to this
-repo's README pointing at the viewer, and keeping the viewer's launchd plist + install
-script *inside the viewer repo* (self-contained, unlike `launchd/scheduler`).
-
-**If you'd rather keep one repo**, the least-bad shape is `services/session-viewer/`
-with its own `package.json`, and an explicit note in `setup.sh` that it is out of scope
-for symlinking. I'd still push back — but it is workable.
+Decided 2026-09-01, against putting it in Yi's `coding-agent-configs`. That repo is
+declarative: prompts, settings and hooks that are symlinked into `~/.claude/`. An app with a
+dependency tree, a build and tests of its own would outweigh it. The viewer reads nothing from
+it, and a separate repo can be public without auditing personal prompts.
 
 ---
 
@@ -180,7 +159,7 @@ for symlinking. I'd still push back — but it is workable.
 | Store | **SQLite** (`better-sqlite3`) | Synchronous, no server, and it turns "stats over a date range grouped by week" into one `GROUP BY`. (`node:sqlite` is a zero-dependency alternative but still experimental; not worth the churn.) |
 | Frontend | **Vite + React + TS** | |
 | Table | **hand-rolled** *(as built)* | Sorting, filtering and paging are all server-side, so a table library had nothing left to do. TanStack Table was planned and dropped as unused weight. |
-| Charts | hand-rolled **SVG** *(as built)* | M1 needs one sparkline. Revisit a chart library at M3 when the stats panels arrive; follow the `dataviz` skill then. |
+| Charts | hand-rolled **SVG** *(as built)* | A handful of chart forms, each with its own axis and hover rules, was less code than bending a library to them. |
 | Watch | **polling, no watcher** *(as built)* | chokidar v4 dropped its fsevents backend, so a recursive watch opens a file descriptor per directory — with ~1,900 project dirs that dies with `EMFILE` and takes the process down. Live sessions are polled every 2 s (a handful of files, located via the live registry) and a full sweep runs every 30 s. See §4.1. |
 
 ---
@@ -198,7 +177,7 @@ for symlinking. I'd still push back — but it is workable.
 ```
 
 Single process; the SPA is served as static assets from the same origin. One command
-(`npm start`) brings it up; `npx open-cli http://localhost:7788` or a `--open` flag.
+(`npm start`) brings it up.
 
 ### 4.1 The indexer
 
@@ -220,144 +199,19 @@ Transcripts are **append-only**, which is the whole design lever:
   a one-off ~35 s, so migrations are never worth writing.
 - Never write to `~/.claude` or the desktop app's folder. The DB lives in `~/.local/state/`. This is strictly a reader.
 
-### 4.2 Schema *(as built — generated from `src/server/db.ts`)*
+### 4.2 Schema *(as built)*
 
-```sql
-CREATE TABLE file (
-  path          TEXT PRIMARY KEY,
-  size          INTEGER NOT NULL,
-  mtime         INTEGER NOT NULL,
-  bytes_parsed  INTEGER NOT NULL,
-  session_id    TEXT,
-  agent_id      TEXT,
-  last_ts       INTEGER
-);
+`src/server/db.ts` is the schema, with a comment on every column that needs one:
 
-CREATE TABLE request (
-  message_id      TEXT PRIMARY KEY,
-  session_id      TEXT NOT NULL,
-  agent_id        TEXT,
-  source_file     TEXT NOT NULL,
-  ts              INTEGER NOT NULL,
-  model           TEXT,
-  input_tokens    INTEGER NOT NULL DEFAULT 0,
-  cache_read      INTEGER NOT NULL DEFAULT 0,
-  cache_creation  INTEGER NOT NULL DEFAULT 0,
-  cache_creation_5m INTEGER NOT NULL DEFAULT 0,
-  cache_creation_1h INTEGER NOT NULL DEFAULT 0,
-  output_tokens   INTEGER NOT NULL DEFAULT 0,
-  thinking_tokens INTEGER NOT NULL DEFAULT 0,
-  context_tokens  INTEGER NOT NULL DEFAULT 0,
-  stop_reason     TEXT,
-  service_tier    TEXT,
-  speed           TEXT,
-  inference_geo   TEXT,
-  web_search_requests INTEGER NOT NULL DEFAULT 0,
-  effort          TEXT,
-  -- Estimated USD for this one response; null when the model has no known price. Priced
-  -- per request because cache TTL, speed and inference geography all vary per request.
-  -- Re-priced whenever the price table changes (see indexer.pricingSignature).
-  cost_usd        REAL
-);
-CREATE INDEX request_ts ON request(ts);
-CREATE INDEX request_session ON request(session_id, ts);
-CREATE INDEX request_file ON request(source_file);
-
-CREATE TABLE turn (              -- one row per counted prompt, so a replayed one counts once
-  session_id TEXT NOT NULL,
-  uuid       TEXT NOT NULL,
-  PRIMARY KEY (session_id, uuid)
-) WITHOUT ROWID;
-
--- Errors Claude Code showed in place of a response (session limit, expired auth, 529…).
--- Not requests: they have no usage and must not count as calls.
-CREATE TABLE api_error (
-  message_id  TEXT PRIMARY KEY,
-  session_id  TEXT NOT NULL,
-  agent_id    TEXT,
-  source_file TEXT NOT NULL,
-  ts          INTEGER NOT NULL,
-  text        TEXT NOT NULL
-);
-CREATE INDEX api_error_session ON api_error(session_id, ts);
-CREATE INDEX api_error_file    ON api_error(source_file);
-
-CREATE TABLE session (
-  session_id       TEXT PRIMARY KEY,
-  file_path        TEXT,
-  cwd              TEXT,
-  project_group    TEXT,
-  git_branch       TEXT,
-  cc_version       TEXT,
-  entrypoint       TEXT,
-  ai_title         TEXT,
-  custom_title     TEXT,
-  claude_name      TEXT, -- names.ts
-  desktop_title    TEXT,
-  first_prompt     TEXT,
-  intro_prompt     TEXT,
-  -- Recorded links only (design §12); a session with neither has no known origin.
-  parent_session_id TEXT,
-  coordinator_id   TEXT,
-  project_id       TEXT,
-  project_name     TEXT,
-  pr_repository    TEXT,
-  pr_number        INTEGER,
-  enriched_title   TEXT,
-  enrich_key       TEXT,
-  enrich_attempted_at INTEGER,
-  started_at       INTEGER,
-  last_activity_at INTEGER,
-  user_turns       INTEGER NOT NULL DEFAULT 0,
-  active_seconds   REAL NOT NULL DEFAULT 0, -- added to every few seconds while live; rounded only when read
-  api_calls        INTEGER NOT NULL DEFAULT 0,
-  peak_context     INTEGER NOT NULL DEFAULT 0,
-  -- The model of the request that hit peak_context. The context % must be measured
-  -- against THAT model's window; the session's model list is unordered, and its first
-  -- entry may have no known window and silently fall back to the default 200k limit,
-  -- reporting a 213k peak as 100% of a 1M window.
-  peak_model       TEXT,
-  final_context    INTEGER NOT NULL DEFAULT 0,
-  output_tokens    INTEGER NOT NULL DEFAULT 0,
-  input_tokens     INTEGER NOT NULL DEFAULT 0,
-  cache_read       INTEGER NOT NULL DEFAULT 0,
-  cache_creation   INTEGER NOT NULL DEFAULT 0,
-  models           TEXT NOT NULL DEFAULT '[]',
-  rollup_calls     INTEGER NOT NULL DEFAULT 0,
-  rollup_peak      INTEGER NOT NULL DEFAULT 0,
-  rollup_output    INTEGER NOT NULL DEFAULT 0,
-  agent_count      INTEGER NOT NULL DEFAULT 0,
-  -- Estimated USD: request.cost_usd summed, stored here so the table can sort on it.
-  cost_usd         REAL,
-  rollup_cost_usd  REAL
-);
-CREATE INDEX session_last ON session(last_activity_at DESC);
-CREATE INDEX session_group ON session(project_group);
-CREATE INDEX session_parent ON session(parent_session_id);
-
-CREATE TABLE agent (
-  agent_id         TEXT PRIMARY KEY,
-  session_id       TEXT NOT NULL,
-  parent_agent_id  TEXT,
-  spawn_depth      INTEGER NOT NULL DEFAULT 1,
-  agent_type       TEXT,
-  description      TEXT,
-  tool_use_id      TEXT,
-  started_at       INTEGER,
-  last_activity_at INTEGER,
-  api_calls        INTEGER NOT NULL DEFAULT 0,
-  peak_context     INTEGER NOT NULL DEFAULT 0,
-  output_tokens    INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX agent_session ON agent(session_id);
-
-CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
-
--- Prompt lines that recur verbatim across many sessions. Automated harnesses open every
--- session with the same preamble, which makes it useless as a title; this table is how we
--- learn that from the data instead of hardcoding any particular tool's wording.
-CREATE TABLE boilerplate (line TEXT PRIMARY KEY, sessions INTEGER NOT NULL);
-```
+| Table | Holds |
+|---|---|
+| `file` | each transcript and how far it was parsed |
+| `request` | one row per API call, by `message.id`, with its tokens and cost |
+| `turn` | one row per counted prompt, so a replayed one counts once |
+| `api_error` | errors Claude Code showed in place of a response; not calls |
+| `session`, `agent` | one row each: titles, links, times and totals |
+| `boilerplate` | first lines that recur across sessions, skipped in titles (§5) |
+| `meta` | the time of the last pass and the fingerprint of the price table |
 
 `session`/`agent` are derived rollups — cheap to recompute from `request` after each
 incremental parse, so no risk of drift.
@@ -373,7 +227,7 @@ since `multica` sessions are in scope (§1.6), it has to *work* for them rather 
 them.
 
 **The default must work for someone who has never edited a config**, so grouping is
-derived automatically *(as built — the `.git`-walk plan below was replaced)*:
+derived automatically *(as built)*:
 
 The label is **the deepest path segment that actually names something** — skipping
 container directories (`workdir`, `src`, `checkout`, …) and opaque generated ids (any
@@ -383,9 +237,9 @@ alone).
 
 A single segment rather than `parent/child` is the point: a repo lands in the *same*
 group whether it ran in a permanent checkout at `~/GitHub/Org/repo` or in a throwaway
-workspace at `.../<task-id>/workdir/repo`. The original `.git`-root plan produced
-`workdir/repo` for the latter and split the two apart. Measured on the real corpus this
-took the label count from **1,804 (useless) to 34**.
+workspace at `.../<task-id>/workdir/repo`. Measured on the real corpus this took the label
+count from **1,804 (useless) to 34**, where the nearest `.git` root would have split the two
+apart.
 
 The trade-off is that two same-named repos under different orgs collapse into one group.
 Checked against the real corpus: no such collision exists there, so the simpler rule
@@ -405,17 +259,15 @@ different buckets override with regex rules, where named captures fill `{placeho
 }
 ```
 
-Rules are tried in order; the auto-derivation is the fallback. The example above ships as
-`config.example.json`, **not** as a shipped default — no user's paths are baked into the
+Rules are tried in order; the auto-derivation is the fallback. `config.example.json` ships a
+rule for `org/repo`, and none is a shipped default — no user's paths are baked into the
 product. (Note the multica pattern is anchored on the workspace directory shape, not on
 `/Users/yiguo`, so it works for any Multica user who copies it.)
 
 Config lives at `~/.config/claude-session-viewer/config.json` and is optional. Groups
-are a first-class filter dimension across table, timeline, and stats.
-Any group large enough to swamp the table (`multica` here, at 1,891 task rows) is
-browsed **collapsed** — one row per day or per workspace, expanding to individual
-sessions. That is a generic size threshold, not a multica special case. No group is
-hidden by default.
+are a first-class filter dimension across table, timeline, and stats. No group is hidden by
+default; what keeps a large one readable is that repeats with the same name fold into one
+row (§6.1).
 
 ### 4.4 Enrichers (optional, pluggable, off by default)
 
@@ -447,11 +299,15 @@ Rules the implementation must hold to:
   named command may reach the network (§7).
 - **Absent binary is not an error.** If the command is missing, times out, or exits
   non-zero, the enricher is skipped and the title falls back down the §5 ladder. It must
-  never block indexing, and it must never fail a page load.
+  never block indexing, and it must never fail a page load. The log says so once for each
+  pass, with the first reason, such as the exit code and what the command wrote.
 - **Cached in SQLite**, keyed by the extracted id, with the resolved title stored on the
   session row. Resolve once, not per render. **Failures are recorded too** (an attempt
   timestamp, retried after 24 h) — otherwise an enabled enricher whose binary is missing
-  re-spawns hundreds of processes on every pass, forever.
+  re-spawns hundreds of processes on every pass, forever. When nothing in a pass could be
+  resolved, an id that resolved before is looked up once more. If that fails too, or there is
+  none, the command itself is taken to be failing and the retry comes after an hour, so titles
+  come back soon after someone logs in again.
 - **Captures are validated before they become argv.** `execFile` with an argument vector
   is immune to shell metacharacters, but a value beginning with `-` would still be read as
   an *option* by the nominated command, so ids are restricted to identifier characters.
@@ -465,14 +321,16 @@ Rules the implementation must hold to:
 
 | Endpoint | Purpose |
 |---|---|
-| `GET /api/sessions?from&to&group&sort&dir&q&live&limit&offset` | table rows, server-sorted/filtered *(as built: `offset` paging; `live=1` keeps only sessions with a running process)* |
+| `GET /api/sessions?from&to&group&sort&dir&q&live&limit&offset` | table rows, server-sorted/filtered; `live=1` keeps only sessions with a running process |
 | `GET /api/sessions/:id` | one session + its agent tree + model / effort / calls / cost per agent + per-request series + API errors |
 | `GET /api/timeline?from&to&group` | bars for the Gantt (sessions + nested agents) |
-| `GET /api/stats?from&to&bucket=hour\|day\|week\|month&group&by=model\|group` | bucketed aggregates |
-| `GET /api/lineage?from&group` | *(as built)* sessions joined by a recorded link, plus a count of those without one (§12) |
-| `GET /api/status` | *(as built)* index size and the last pass, for checking by hand; the UI does not use it |
-| `GET /api/live` | current `sessions/*.json` ∩ live pids |
-| `GET /api/events` (SSE) | *(as built)* named event `reindexed` with `{scope, parsed, ms}`; the client marks that there is something new and refetches when the reader refreshes (§6.1) |
+| `GET /api/stats?from&to&bucket=hour\|day\|week\|month&group` | bucketed aggregates |
+| `GET /api/lineage?from&group` | sessions joined by a recorded link, plus a count of those without one (§12) |
+| `GET /api/config` | what the pages need of the config, and the list of groups |
+| `GET /api/status` | index size and the last pass, for checking by hand; the UI does not use it |
+| `GET /api/live` | current `sessions/*.json` ∩ live pids, also only for checking by hand |
+| `GET /api/events` (SSE) | named event `reindexed` with `{scope, parsed, ms}`; the client marks that there is something new and refetches when the reader refreshes (§6.1) |
+| `GET /api/next/…` | answers for `/next` from the deep index (§13), in `src/server/deep/routes.ts` |
 
 All filter state lives in the URL query string so views are linkable and refresh-safe.
 
@@ -518,7 +376,7 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
      a project)" does not count as a title.
   6. First user-turn prompt (as defined above), skipping **learned boilerplate** — lines that open many
      different sessions carry no identity, so they are detected from the corpus itself and
-     skipped (`boilerplate` table). A configured `extract` pattern wins if one matches. A
+     skipped (`boilerplate` table). Lines that differ only in an id count as the same line. A configured `extract` pattern wins if one matches. A
      prompt that arrived inside an agent's relay or wake markup is unwrapped first, so the
      title is the person's own sentence; a relay note that opens `Task: …` is used before the
      message cited with it. If this prompt yields nothing, the session's opening
@@ -539,7 +397,6 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
 - **Context tokens** (per call) = `input + cache_read + cache_creation`.
   - **Peak context** = max over the session's calls. This is "how close did I get to
     the wall" — the number you actually asked for.
-  - **Final context** = last call's value.
   - **Context %** = peak ÷ the window of the model that **produced that peak** (stored as
     `session.peak_model`). Using the session's first-listed model instead is wrong: the
     model list is unordered, and an entry with no known window silently falls back to the
@@ -608,54 +465,31 @@ Four views on one index, reached from a sidebar that also holds the folder filte
   chart series. Light and dark follow the system unless the sidebar says otherwise.
 - Cost is cross-cutting, not its own view.
 
-### 6.2 Live dashboard (separate view)
+### 6.2 Live dashboard *(dropped 2026-12-25)*
 
-A dedicated `/live` route, not just pinned rows: 5–10 large cards, one per running
-session, meant to be left open on a second monitor. Each card shows the session name
-from `sessions/<pid>.json`, busy/idle state, project group, elapsed time, current
-context tokens against the model limit, and last activity ("42 s ago"). Cards reorder so
-`busy` floats to the top; SSE drives updates so it never needs a refresh. Empty state
-says "nothing running".
+A separate `/live` page with large cards for the open sessions was planned here. **Now** in
+`/next` (§13) does that job, and the classic list pins the open sessions first.
 
-The table *also* pins live sessions to the top with a status dot — that's free once
-liveness is computed, and the two views serve different moments.
+### 6.3 Timeline *(as built)*
 
-### 6.3 Timeline (the visualization)
+Horizontal Gantt, one swimlane per project group, one bar per session, subagents on a rail
+under their parent at their real start and finish times. Click a bar for the inspector. This
+is where the shape of your day shows up — parallel sessions, subagent fan-out, long-idle
+sessions — in a way the table cannot. §8 (M4) has the details worth keeping.
 
-Horizontal Gantt, one swimlane per project group, one bar per session, subagent bars
-nested inside the parent's row and drawn at their real spawn/finish times. Bar length =
-wall duration; fill opacity or a segment overlay = active time; color = model or status;
-brush to zoom, click to open the detail panel. Live sessions get a pulsing right edge.
+### 6.4 Insights *(as built)*
 
-This is where the shape of your day shows up — parallel sessions, subagent fan-out,
-long-idle sessions — in a way the table cannot. Hand-rolled SVG, ~300 lines.
+A range (24h / 7d / 30d / all) and a bucket (hour / day / week / month) apply to every panel,
+as does the folder filter: estimated cost and totals, context re-read and new tokens over
+time, a day × hour heatmap ("when do I actually work"), the distribution of peak context, and
+tables by folder and by model.
 
-### 6.4 Stats
+### 6.5 Non-goals
 
-Controls: date range picker **plus** a bucket selector (hour/day/week/month), because
-you want both "this week in detail" and "the last 3 months by week". Presets: 24h / 7d /
-30d / all.
-
-Panels:
-1. **Tokens over time** — stacked bars per bucket, split by output / input /
-   cache-creation / cache-read (toggleable), optionally grouped by model.
-2. **Activity distribution** — day × hour heatmap of active minutes. Directly answers
-   "when do I actually work."
-3. **Context window distribution** — histogram of per-session peak context, with p50 /
-   p90 / max markers. Tells you whether you're routinely running near the limit.
-4. **Context growth curve** — for a selected session, context tokens per API call over
-   time. Makes compaction points and context bloat visible.
-5. **Scoreboard** — sessions, API calls, active hours, peak context ever, most-used
-   model, busiest day, subagents spawned.
-
-Every panel respects range + group filters.
-
-### 6.5 Non-goals for v1
-
-Transcript reading/search (that's a different product — CC has `--resume`), any write
-or delete action, multi-machine aggregation, auth, and **archiving** — the index mirrors the filesystem, so a session whose
-JSONL you delete disappears from the viewer too (decided 2026-09-01; the indexer prunes
-rows for files that vanish).
+Any write or delete action, multi-machine aggregation, auth, and **archiving** — the index
+mirrors the filesystem, so a session whose JSONL you delete disappears from the viewer too
+(decided 2026-09-01; the indexer prunes rows for files that vanish). Reading and searching
+transcripts was a non-goal at first and is now a core part of `/next` (§13).
 
 ---
 
@@ -674,7 +508,7 @@ rows for files that vanish).
   captures — never by interpolating raw transcript text into a shell (**no shell: spawn
   argv directly**).
 - Optional `launchd` plist (in the viewer repo) for keep-alive on login; without it,
-  `npm start` on demand is fine — cold index is ~15 s.
+  `npm start` on demand is fine — a cold index takes ~35 s.
 
 ---
 
@@ -687,8 +521,8 @@ context, group labels, and live status — with a non-degenerate title for the m
 ones. Note the corpus is ~1,980 *sessions* across ~6,200 transcript **files**; the
 difference is ~4,230 subagent transcripts. **Done.**
 
-**M2 — Live dashboard.** *(polling + SSE + the busy/idle dot landed with M1.)* Remaining:
-the standalone `/live` view (§6.2). Open sessions are pinned first in the list.
+**M2 — Live sessions.** *(Done.)* Polling, SSE, the busy/idle dot, open sessions pinned first,
+and **Now** in `/next`. The separate `/live` page was dropped (§6.2).
 
 **M3 — Overview (now Insights).** *(Done.)* `/api/stats` with hour/day/week/month bucketing, cost
 estimation, and the Overview tab: hero cost figure, six stat tiles, context-re-read and
@@ -710,25 +544,18 @@ when the session began before the window, so clipping is visible rather than sil
 misleading; and the render is **capped at 400 sessions** with the omitted count shown,
 because a Gantt with thousands of bars is neither readable nor fast.
 
-**M5 — Polish & portability.** *(Config, presets, README and the LaunchAgent are in.)* Config loading + group rules, `config.example.json`,
-presets, keyboard nav, README, launchd plist. Verify a **zero-config** run produces
-sensible groups and titles on a machine that is not Yi's — no hardcoded paths anywhere in
-the shipped defaults.
+**M5 — Polish & portability.** *(Done.)* Config loading and group rules, `config.example.json`,
+range presets, README, launchd plist. A run without a config was checked on 2026-12-25, on Yi's Mac but
+with an empty home folder, no `claude` on `PATH` and only a port set: an empty `~/.claude`
+gave an empty list, and 342 invented transcripts gave 65 sessions in sensible groups, none
+titled by its id alone. Every page of both interfaces opened. It has not been run on a second computer.
 
 **M6 — Enrichers (optional).** *(Done.)* The §4.4 contract plus the multica entry in
-`config.example.json`, disabled. Only worth building if the id-only titles from M1 prove
-annoying in practice.
-
-M1 is the one that has to be right; the rest is additive. Correctness checks worth
-writing as tests: dedupe (37 lines → 21 calls on the known fixture), peak context on a
-known session (65,053), subagent rollup ≠ own totals, and **an SDK session reporting
-non-zero user turns** (the `promptSource: "sdk"` trap in §5).
+`config.example.json`, disabled.
 
 ---
 
-## 9. Scoping decisions (2026-09-01) and what remains
-
-Resolved:
+## 9. Scoping decisions (2026-09-01)
 
 1. **New repo** — yes. `y1guo/claude-session-viewer` (§2).
 2. **`multica` sessions** — **in scope as first-class sessions.** Yi uses Multica as a
@@ -740,8 +567,8 @@ Resolved:
    not a bill. Prices live in `src/server/pricing.ts`, are overridable via
    `modelPricing`, and an unpriced model contributes nothing rather than guessing.
    `showCost: false` hides it entirely.
-4. **Live sessions** — a **separate compact dashboard** at `/live` (§6.2), *plus* the
-   free pinning in the table.
+4. **Live sessions** — pinned first in the list, and **Now** in `/next`. The separate
+   dashboard that was decided here first was dropped on 2026-12-25 (§6.2).
 5. **Retention** — **mirror the filesystem.** Deleted transcripts disappear from the
    index; the indexer prunes rows whose file is gone.
 6. **Multica issue titles** — resolved as an **optional enricher** (§4.4), not a
@@ -753,237 +580,59 @@ Resolved:
    lives in `config.example.json`. This is now a standing constraint on every milestone,
    not a feature.
 
-Still open:
+---
 
-- **Group collapse density.** Now with numbers: **1,758 of ~1,980 sessions** land in the
-  single `multica_workspaces…` group — the ones whose cwd never moved into a repo. The
-  other 33 groups are small and readable. So the question is narrower than it was: what
-  should that one bucket collapse by (per day? per workspace?), and is a "Load more"
-  pager enough in the meantime? Best answered by using the table.
+## 10. Search *(specified 2026-09-15, settled 2026-12-25)*
 
-## 10. Search (specified 2026-09-15, not yet scheduled)
+The classic list filters on titles, prompts, folder and id with `LIKE '%q%'`. The plan was a query
+language, a text index and four stages. What became of them:
 
-Today's search box is a single `LIKE '%q%'` over four metadata columns. It was never
-designed; it accreted. This section specifies what it should become. Nothing here is
-scheduled — it is the target to build toward, in the stages of §10.9.
+| Stage | Outcome |
+|---|---|
+| The message layer | Built differently: §13 |
+| Search through all transcripts | Built in `/next`: `⌘K` finds the text of any record and opens the session at it |
+| Search inside one session | Built in `/next`: the search of **Records** |
+| Typed filters such as `cost:>1 last:7d` | Dropped: the lists have filters and sorting to click |
+| Charts that follow a search | Dropped with the typed filters |
 
-### 10.1 What the corpus actually contains
+### 10.1 What the corpus contained
 
-Measured over the whole corpus, reproducible with
-`tsx scripts/measure-search-corpus.mts --fts`:
+Measured 2026-09-15 on 6,946 transcripts, 1.9 GB:
 
 | | records | bytes |
 |---|---|---|
-| transcripts | 6,946 files (2,730 session + 4,216 subagent) | 1.9 GB |
 | user prompts (`promptSource` present) | 4,327 | 8.6 MB |
 | assistant prose | 26,566 | 24.0 MB |
-| thinking blocks | 70,643 | **0 B — text is stripped on disk**, only `signature` survives |
+| thinking blocks | 70,643 | **0 B: the text is stripped on disk**, only `signature` survives |
 | `tool_use` inputs | 137,413 | 45.1 MB (Bash is 122,091 of them) |
 | tool results | 143,553 | 438.3 MB |
 
-FTS5 prototypes over that corpus:
+What still matters of it:
 
-| indexed | rows | text | index | build |
-|---|---|---|---|---|
-| prose (user + assistant) | 30,891 | 32.5 MB | **60.3 MB** | 6.1 s |
-| prose + Bash command strings | 152,983 | 67.4 MB | **124.8 MB** | 7.2 s |
+- **Thinking text is not on disk**, so nothing can search Claude's reasoning.
+- **A common word matches 99% of sessions** (`review`: 2,700 of 2,728), so a search over the
+  text needs an order, not only a filter.
+- **File paths say little about what a session did**: 89% of tool calls are Bash. Its command
+  strings are the honest record.
+- **A text index was affordable but is not needed.** SQLite's FTS5 over the prose took 60 MB
+  and 6 s to build. Scanning the files finds the first hit in 5 ms (§13.4) and keeps no second copy
+  of the prompts. If one is ever added: FTS5 takes a query language, not a string, and
+  `YIG-2363`, `100%` or `c++` throw unless every term is quoted.
 
-Query latency on the prototype: **0–15 ms**, including `COUNT(DISTINCT session_id)`
-across the whole index. Selectivity is the interesting number:
+### 10.2 The two jobs *(confirmed with Yi, 2026-09-15)*
 
-| query | matching sessions |
-|---|---|
-| `review` | 2,700 / 2,728 (99%) |
-| `rate limit` | 47 (2%) |
-| `wal checkpoint` | 1 (0%) |
+- **Review**: find a session, then read what it did.
+- **Token-usage investigation**: which requests grew the context, and what was in them.
 
-Six consequences, each of which forces part of the design:
+"What is stuck or failing right now" was explicitly not a goal then.
 
-1. **Prose is small.** 32.5 MB of it. Full-content search costs ~60 MB beside a 105 MB
-   index and 6 s of build time. There is no reason not to have it.
-2. **Tool results are 93% of the bytes and almost none of the recall value.** Nobody
-   searches for a directory listing. They are never indexed by default.
-3. **Thinking text is not on disk.** Any feature premised on searching Claude's reasoning
-   is impossible, not merely unbuilt. Don't promise it.
-4. **A common word matches 99% of sessions.** This is the finding that reshapes the
-   feature: once content is searchable, search stops being a filter and becomes a
-   *ranking* problem. A box that returns 2,700 rows has answered nothing.
-5. **Raw input cannot be handed to FTS5.** Of eight ordinary strings, five throw:
-   `YIG-2363` → `no such column: 2363`, `100%` → `syntax error near "%"`, likewise
-   `c++`, `foo:bar`, `(broken`. MATCH takes a query language, not a string. Every term
-   must be quoted on the way in, which means **the query language has to be ours.**
-6. **File-path facets are thin here.** Only 3,784 distinct (session, file) pairs, because
-   89% of tool calls are Bash — files get touched by `cat` and `sed`, not by `Read`. The
-   honest record of what a session *did* is the Bash command string, not a path list.
+## 11. What fills a context window *(measured 2026-09-15)*
 
-### 10.2 The two jobs — confirmed with Yi, 2026-09-15
-
-This tool is used for exactly two things. Both were stated directly; neither is triage,
-and **"what's stuck or failing right now" is explicitly not a goal.** Design against
-these two and nothing else:
-
-**Review** — reading back what a session actually did. Wants to *find* the session, then
-*read* it. Finding is ranked recall: "where's the session where I fixed the WAL checkpoint
-thing?" Today finding is **impossible**, because no message text is indexed — and for
-`multica` sessions doubly so, since their `first_prompt` is a harness preamble ending in a
-UUID, identical across thousands of rows. Reading is **also impossible**: the detail panel
-shows metrics, a context plot and an agents table, and *not one line of message content*.
-
-**Token-usage investigation** — why did this session burn what it burned. Wants
-attribution: which requests grew the context, and what was in them. Today the context plot
-shows exactly *when* context grew and never *what* grew it, which leaves the investigation
-one click short of its answer every time.
-
-The two jobs converge on the same missing primitive, and it is not a better search box:
-**messages are not in the product at all.** §11 specifies that layer; search, review and
-attribution are three views over it. Ranked search (§10.5) still matters, but it is the
-*entry point* to review, not the feature — which is why the staging in §10.9 changed.
-
-### 10.3 What I'd want as the person using this
-
-Concretely, the things I would try and expect to work:
-
-- Type `review pr` and match "Review the PR" — **terms AND, not one substring.**
-- Type `enrich` and find `enriched_title` — measured: 5 hits exact, 68 with a prefix. The
-  last term gets an implicit `*` while typing.
-- Type `YIG-2363` and get that issue's sessions, with no thought about hyphens.
-- Search `rate limit`, see 47 sessions ranked, each with the sentence that matched — and
-  see at a glance that 47 is a useful answer while `review`'s 2,700 is not.
-- Click a result and land **at that moment in the session**, not at the top of it.
-- Search `cost:>1 last:7d` and get an exhaustive sortable table, not a ranked list.
-- Hit ⌘K from anywhere and jump to a session by name.
-- Reload the page, or send someone the URL, and still have my query.
-- Search inside one session and see the hits as ticks on the timeline that's already there.
-- Get told when a query found nothing *in the current date window* but would find things
-  outside it — with one click to widen. The date preset silently ANDs with the search
-  today, which reads as "no such session" when it means "not this week."
-
-### 10.4 The query language
-
-Principles: bare words always work; syntax is never required; every term is quoted before
-it reaches FTS5 (§10.1 fact 5); nothing the user types can produce a SQL error.
-
-```
-review pr                 both terms, ranked, prefix on the last while typing
-"review pr"               exact phrase
-review -draft             negation
-review OR audit           explicit disjunction, parenthesable
-group:ace cost:>1         facets: filter mode, exhaustive
-in:command tsx            restrict prose terms to one stream
-last:7d  after:2026-09-01 date window, subsumes the preset tabs
-```
-
-Facet vocabulary, all backed by columns that already exist: `group:` `cwd:` `branch:`
-`model:` `title:` `id:` `effort:`, `is:live` `is:error` `has:agents` `is:subagent`,
-`cost:>N` `ctx:>80%` `turns:>N` `calls:>N`, `after:` `before:` `last:`, and from the
-indexed streams `in:prompt|assistant|command`, `tool:Bash`, `cmd:git`.
-
-**The preset tabs write into the box.** `7d` puts `last:7d` in the query. One visible
-representation of the filter state, no invisible AND — which is the bug behind §10.3's
-last bullet.
-
-### 10.5 The result model
-
-Prose hits are messages; the table lists sessions. Results are therefore **sessions ranked
-by their best matching message**, carrying the snippet and the hit count, expandable to the
-individual hits, each hit deep-linking to its timestamp in the session.
-
-- **Ranking**: bm25 over prose, boosted when the match is in the title, cwd or first
-  prompt, and decayed by age. The boost is what keeps a session *titled* "Review PR …"
-  above one that said "review" once in passing — and with 99%-selective words, ranking is
-  the only thing standing between the user and a useless answer.
-- **Grouping** per session, so one chatty session can't flood the list. Measured at 8 ms.
-- **Counts always**: "1,240 messages in 312 sessions" tells the user whether to refine.
-- **Two presentations**: facet-only queries render the familiar exhaustive table; queries
-  with prose terms render ranked cards with snippets; mixed queries filter, then rank.
-  Ranking must never silently drop rows in filter mode — triage depends on completeness.
-
-### 10.6 Search as a lens, not a widget
-
-Once a query is a parsed object rather than a string, the same object can drive
-`/api/stats`: "cost over time, for sessions matching `rate limit`". Every chart in the
-Overview becomes conditional on the current query. That is the difference between a table
-with a filter box and a tool for asking questions about your own usage — and it is the
-reason to build the parser properly rather than bolting terms onto a `LIKE`.
-
-The same parser also serves a per-session box in the detail panel, scoped to one session,
-rendering hits as ticks on the existing timeline SVG with n/N navigation.
-
-### 10.7 Index schema
-
-```sql
-CREATE VIRTUAL TABLE msg_fts USING fts5(
-  text,
-  session_id UNINDEXED, agent_id UNINDEXED, role UNINDEXED,
-  ts UNINDEXED, source_file UNINDEXED,
-  tokenize = "unicode61 remove_diacritics 2 tokenchars '-_/.'"
-);
-```
-
-- `tokenchars` keeps `YIG-2363`, `snake_case` and `src/server/paths.ts` as single tokens.
-- Populated inside the indexer's existing per-line loop — it already parses every record,
-  so this is not a second pass over 1.9 GB.
-- `role` is `user | assistant | command`. Rows: user prompts, assistant text, Bash command
-  strings, Agent descriptions. **Never tool results.**
-- `source_file` exists so incremental reindex can delete a file's rows and reinsert them,
-  which is exactly how the `request` table is already pruned on a changed file. The
-  mtime-polling sweep drives it (not chokidar — see HANDOFF, it dies on ~1,900 dirs).
-- `INSERT INTO msg_fts(msg_fts) VALUES('optimize')` after a bulk build.
-- Config tier `search.index`: `prose` (60 MB) | `prose+commands` (125 MB) | `off`.
-  Defaults to `prose`; the sizes are measured (§10.1), so document them in
-  `config.example.json` rather than making the user discover them.
-- Substring-inside-a-token is impossible with this tokenizer (`heckpoint` finds nothing).
-  That is what `LIKE` does today, so **metadata keeps its `LIKE` path** — FTS for prose,
-  `LIKE` for cwd/title/id. A `trigram` index over metadata is the upgrade if that ever
-  proves too coarse.
-
-### 10.8 Risks
-
-- **The index becomes as sensitive as `~/.claude`.** It will hold the full text of every
-  prompt and reply outside the directory it came from. §7 already binds to 127.0.0.1 with
-  no auth and no outbound calls; this raises the stakes on all three. `openDb`
-  creates the state dir `0700` and keeps the database files `0600`.
-- **Ranking is where this feature will be judged**, and it is the part with no obviously
-  correct answer. Tune it against real queries on the real corpus, not synthetic ones.
-
-### 10.9 Stages
-
-Reordered 2026-09-15 once the two real jobs were known (§10.2). The message layer (§11)
-comes first: it is the prerequisite for both jobs, and the search stages are cheap once it
-exists.
-
-- **S0 — the message layer and token attribution (§11).** Serves both jobs directly, and
-  is the thing the product is currently missing. Do this first.
-- **S1 — the box, done right.** Query parser (terms, phrases, negation, facets over
-  existing columns), per-term quoting, prefix-while-typing, presets writing into the box,
-  query in the URL, `/` and Esc, match highlighting, honest zero-result state. No new
-  tables, so it can land in parallel with S0.
-- **S2 — content search.** `msg_fts` over prose, ranked session results with snippets,
-  ⌘K palette. Turns "find the session" from impossible into one keystroke, which is the
-  front half of review.
-- **S3 — within-session.** Per-session search wired to the context plot and timeline;
-  Bash commands indexed, `cmd:`/`tool:` facets. The back half of review.
-- **S4 — query as lens.** The Overview charts take the same parsed query — "cost over
-  time, for sessions matching X". This is token investigation at corpus scale, so it
-  ranks higher for Yi than its number suggests.
-
-## 11. The message layer (specified 2026-09-15, built differently, see §13)
-
-§10 set out to design a search box and found a deeper gap: the index stores *metrics about*
-messages and, apart from `first_prompt`, **no messages**. Both jobs in §10.2 stop at that
-wall — review can't read a session, and token investigation can't see what filled a
-context. This section specifies the layer underneath both.
-
-### 11.1 What fills a context window
-
-Measured over the whole corpus, reproducible with `tsx scripts/measure-context-intake.mts`.
-Every `tool_result` is attributed to the tool that produced it via `tool_use_id`:
-
-| stream | bytes | share of intake |
-|---|---|---|
-| tool results | 417.9 MB | — |
-| assistant text | 24.3 MB | — |
-| user prompts | 9.0 MB | — |
+This section specified a layer that stores where each message is, not what it says, and
+divides the measured growth of the context among the messages in between. `/next` does the
+first and has a better source for the second: Claude Code now records the requests themselves
+(§13.1). What remains here is the measurement behind it, over 2,757 sessions. Every
+`tool_result` is attributed to the tool that produced it via `tool_use_id`:
 
 | tool | calls | total | share | avg | worst single result |
 |---|---|---|---|---|---|
@@ -992,100 +641,12 @@ Every `tool_result` is attributed to the tool that produced it via `tool_use_id`
 | Agent | 4,276 | 10.2 MB | 2.4% | 2.4 KB | 23 KB |
 | everything else | — | 3.1 MB | 0.7% | — | — |
 
-Concentration: 2,757 sessions; the **top 1% hold 20%** of all tool-result bytes; median
-session takes in 29 KB, worst 6.4 MB.
+Assistant text was 24.3 MB and user prompts 9.0 MB beside those 417.9 MB of results.
 
-What this says:
-
-1. **Context is Bash output.** 84% of everything Claude reads back in this corpus. Not
-   prompts (9 MB), not Claude's own prose (24 MB) — command output. An investigation
-   feature that doesn't attribute Bash output is not an investigation feature.
-2. **`Read` is the tail risk.** 12.9% of the bytes from 5% of the calls, with a single
-   570 KB result — one tool call worth roughly 140k tokens, which on a 200k model is most
-   of the window gone in one step. These are exactly the events worth surfacing.
-3. **The problem is concentrated**, so a per-session view is the right granularity: 1% of
-   sessions cause a fifth of the intake, and the median session is unremarkable.
-4. §10.1's "tool results have no recall value" stands for *search* and is exactly wrong
-   for *attribution*. They are 93% of the bytes and the entire answer to "what burned my
-   context". Don't index them for text; **do** account for them.
-
-### 11.2 Store offsets, not text
-
-Transcripts are append-only in every observation so far (§1) — though the indexer already
-guards against rewrites, so the message layer must too (§11.5) — and it already streams
-every line. So the message layer records *where* each message is, not what it says:
-
-```sql
-CREATE TABLE message (
-  session_id   TEXT NOT NULL,
-  agent_id     TEXT,
-  source_file  TEXT NOT NULL,
-  byte_offset  INTEGER NOT NULL,   -- seek here, read one line, JSON.parse
-  byte_length  INTEGER NOT NULL,
-  ts           INTEGER NOT NULL,
-  seq          INTEGER NOT NULL,   -- order within the transcript
-  role         TEXT NOT NULL,      -- user | assistant | tool_result
-  tool_name    TEXT,               -- resolved from tool_use_id, NULL for prose
-  text_bytes   INTEGER NOT NULL,   -- the attribution weight
-  message_id   TEXT                -- assistant records only; dedupe key (§5)
-);
-```
-
-~580k rows for this corpus at roughly 40 B each — about 25 MB, against 1.9 GB of
-transcripts left on disk where they already are. Reading a message is a seek and one
-`JSON.parse`. The FTS table of §10.7 stays separate and holds only prose (32.5 MB → 60 MB),
-because search needs tokens and review needs bytes, and those are different jobs.
-
-This also keeps the **read-only, no-duplication** posture: the tool continues to be an
-index over `~/.claude`, not a second copy of it.
-
-### 11.3 Attributing real tokens, not estimated ones
-
-Bytes ÷ 4 is fine for the scale in §11.1 and **must not reach the UI** — §5 exists because
-the failure mode of this tool is confidently reporting wrong numbers. The real attribution
-uses the numbers already in the `request` table:
-
-- Between consecutive requests *i* and *i+1*, `context_tokens` grows by the tokens of
-  everything added in the gap: tool results, assistant output, user turns.
-- Split that measured delta across the messages in the gap **in proportion to their
-  `text_bytes`**. The total is then exact by construction, and only the split within a
-  gap is approximate.
-- **Compaction breaks the monotonicity** — context drops to a fraction of its previous
-  value. A negative delta is a compaction boundary, not an intake of negative tokens:
-  attribute nothing, mark the boundary, and start a new accumulation. The context plot
-  already makes these visible; the metric must agree with the picture.
-- A gap containing exactly one tool result — the common case, given 84% Bash — needs no
-  split at all: that delta *is* that tool call's cost, measured.
-
-Pin these in §5 alongside the other metric definitions before any of it is displayed.
-
-### 11.4 What the UI does with it
-
-**Review.** The detail panel gains the transcript it never had: messages in order, lazily
-fetched by offset, tool results collapsed to one line with their size (`Bash · 4.2 KB`)
-and expandable. The context plot becomes the scrollbar — click a point, land on the
-message. This is the feature that makes the tool usable for its most common job.
-
-**Investigation.** Under the context plot, a breakdown of the session's intake by tool and
-by individual call, sorted by cost, with the worst offenders named: *"this Read added
-138k tokens."* Clicking one jumps to it. Corpus-wide, the same aggregate answers "which
-tools cost me the most this week" — and that is the §10.9 S4 lens, which is why S4 matters
-more here than its position suggests.
-
-**Search.** Hits are messages, so a result can deep-link to a moment (§10.5) rather than
-to a session, and within-session hits become ticks on the timeline (§10.9 S3).
-
-### 11.5 Risks
-
-- **580k rows and a new table mean another `SCHEMA_VERSION` bump**, which
-  re-indexes everything once. Titles from outside the transcripts survive it.
-- **Offsets rot if a transcript is ever rewritten** rather than appended. §1 observed only
-  appends, but the indexer must verify: if a file's size shrank or its prefix hash changed,
-  drop and re-scan its messages rather than trusting stored offsets.
-- **Rendering a 6.4 MB session must not render 6.4 MB.** Virtualize, and never expand a
-  tool result by default.
-- **Proportional splitting within a gap is an approximation.** Label it as such where it
-  shows, exactly as cost is labeled an estimate (§9, item 3).
+- **Context is Bash output**, so an investigation has to attribute it.
+- **`Read` is the tail risk**: one result can take most of a 200k window in a single step.
+- **It is concentrated**: 1% of sessions hold 20% of all tool-result bytes, and the median
+  session takes in 29 KB (the worst 6.4 MB). A view per session is the right granularity.
 
 ---
 
@@ -1118,8 +679,8 @@ Code: `src/server/deep/`, `src/next/`, types in `src/shared/deep.ts`.
 
 ### 13.1 Claude Code records what it sends
 
-Since 2.1.300 a transcript holds the requests themselves, which makes §11.3's attribution by
-growth unnecessary:
+Since 2.1.300 a transcript holds the requests themselves, so what filled a context
+can be read instead of derived from its growth:
 
 | Record | Holds |
 |---|---|

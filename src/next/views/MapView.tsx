@@ -1,15 +1,15 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Marks } from "../Time.js";
-import { BAR, CanvasBar, EDGE, forBrowser, MARKS, MiniMap, ownKey, useCanvas, type Canvas } from "../Canvas.js";
+import { BAR, CanvasBar, EDGE, MARKS, MiniMap, ownKey, useCanvas, type Canvas } from "../Canvas.js";
 import { beside, overlap, type Box, type Camera, type Side } from "../camera.js";
 import type { LineageAgent, LineageResponse, LineageSession } from "../../shared/types.js";
 import { useApi, useApp, type Source } from "../data.js";
-import { dayTime, exact, plural, relative, STATE, usd } from "../format.js";
+import { agentName, dayTime, exact, plural, relative, STATE, usd } from "../format.js";
 import { Choice, Choices } from "../Choice.js";
 import { COSTS, FACETS, isEmpty, join, narrow, optionsOf, readFilter, tellsApart, type Filter } from "../filter.js";
 import { layout, type Node, type Plan } from "../layout.js";
 import { go, sessionUrl, setParams, useKept } from "../route.js";
-import { Empty, Fact, Head, Loading, linkTo, Problem, Say, Segments, sessionLink, SourceButton, State } from "../ui.js";
+import { Empty, Fact, forBrowser, Head, Loading, linkTo, Problem, Say, Segments, sessionLink, SourceButton, State } from "../ui.js";
 
 const RANGES = [["1", "1 day"], ["7", "7 days"], ["30", "30 days"], ["all", "All"]] as [string, string][];
 /** The start of a range that ends now; 1 stands for the beginning. */
@@ -42,7 +42,7 @@ export function MapView({ params }: { params: URLSearchParams }): JSX.Element {
   const filter = useMemo((): Filter => {
     const f = readFilter(params);
     return { ...f, text: query, cost: showCost ? f.cost : 0 };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `address` is all that is read of `params`
+    // `address` is all that is read of `params`
   }, [address, query, showCost]);
   const all = isEmpty(filter);
   const { shown, matches } = useMemo(() => narrow(d?.sessions ?? [], filter), [d, filter]);
@@ -214,7 +214,6 @@ function Chart({ width, range, filter, sessions, matches, at, agent }: { width: 
   );
 }
 
-const agentName = (a: LineageAgent): string => a.description ?? a.agentType ?? "Agent";
 const agentCost = (a: LineageAgent, showCost: boolean): string => `${plural(a.apiCalls, "call")}${!showCost || a.costUsd === null ? "" : `, ${usd(a.costUsd)}`}`;
 
 const Item = memo(function Item({ n, on, chosen, agent, named, faint, showCost }: { n: Node; on: boolean; chosen: boolean; agent: string | null; named: boolean; faint: boolean; showCost: boolean }): JSX.Element {

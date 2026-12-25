@@ -87,7 +87,9 @@ describe("reading a transcript", () => {
   });
 
   it("finds every message of a request, also one built from several lines", () => {
-    expect(parse(shop()).reqs.map((r) => r.missing)).toEqual([0, 0, 0, 0]);
+    const reqs = [...parse(shop()).reqs];
+    expect(reqs).toHaveLength(4);
+    expect(reqs.flatMap((r) => r.tail).every((index) => index >= 0)).toBe(true);
   });
 
   it("counts a row that was written twice once, but lists both lines", () => {
@@ -255,7 +257,6 @@ describe("the API", () => {
     expect(await owner()).toEqual(["s1"]);
     const columns = (index.pragma("table_info(request)") as { name: string; notnull: number; dflt_value: unknown; type: string }[]).filter((c) => c.notnull && c.dflt_value === null && !["message_id", "source_file"].includes(c.name));
     const add = index.prepare(`INSERT INTO request (message_id, source_file${columns.map((c) => `, ${c.name}`).join("")}) VALUES (?, ?${", ?".repeat(columns.length)})`);
-    index.pragma("foreign_keys = OFF");
     for (const n of [1, 2, 3, 4]) add.run(`s1-m${n}`, path("fork"), ...columns.map((c) => (c.type === "TEXT" ? "x" : 0)));
     expect(await owner()).toEqual(["fork"]);
   });

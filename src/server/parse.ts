@@ -15,8 +15,6 @@ export interface ParsedRequest {
   thinkingTokens: number;
   /** input + cache_read + cache_creation — what the request occupied in the window. */
   contextTokens: number;
-  stopReason: string | null;
-  serviceTier: string | null;
   /** "fast" is billed at a premium on the models that support it. */
   speed: string | null;
   /** "us" (US-only inference) is billed at 1.1x. */
@@ -68,19 +66,6 @@ export interface FileDelta {
   bytesParsed: number;
 }
 
-interface UsageBlock {
-  input_tokens?: number;
-  cache_read_input_tokens?: number;
-  cache_creation_input_tokens?: number;
-  output_tokens?: number;
-  output_tokens_details?: { thinking_tokens?: number };
-  cache_creation?: { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number };
-  server_tool_use?: { web_search_requests?: number };
-  service_tier?: string;
-  speed?: string;
-  inference_geo?: string;
-}
-
 interface Record_ {
   type?: string;
   uuid?: string;
@@ -100,16 +85,10 @@ interface Record_ {
   attachment?: { type?: string; systemPrompt?: unknown };
   prNumber?: number;
   prRepository?: string;
-  requestId?: string;
   isApiErrorMessage?: boolean;
-  effort?: string;
-  /** A one-turn effort override; null when the turn ran at the session's `effort`. */
-  perTurnEffort?: string | null;
   message?: {
     id?: string;
     model?: string;
-    usage?: UsageBlock;
-    stop_reason?: string;
     content?: unknown;
   };
 }
@@ -119,8 +98,7 @@ export const SYNTHETIC_MODEL = "<synthetic>";
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
 /** What an `assistant` record says about its call: everything that is priced, and the effort. */
-/* eslint-disable-next-line @typescript-eslint/no-explicit-any */
-export function usageOf(rec: any): Omit<ParsedRequest, "messageId" | "ts" | "stopReason" | "serviceTier"> {
+export function usageOf(rec: any): Omit<ParsedRequest, "messageId" | "ts"> {
   const u = rec.message?.usage ?? {};
   const inputTokens = num(u.input_tokens);
   const cacheRead = num(u.cache_read_input_tokens);
@@ -140,11 +118,17 @@ export function usageOf(rec: any): Omit<ParsedRequest, "messageId" | "ts" | "sto
     speed: str(u.speed),
     inferenceGeo: str(u.inference_geo),
     webSearchRequests: num(u.server_tool_use?.web_search_requests),
+    // A one-turn override is null when the turn ran at the session's effort.
     effort: str(rec.perTurnEffort) ?? str(rec.effort),
   };
 }
 
-const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+export const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+/** Prompts a person or program sent, not the automatic messages Claude Code adds. */
+export const isRealPrompt = (r: Pick<Record_, "promptSource" | "isMeta" | "origin">): boolean =>
+  // Background-task reports are automatic even when they arrive as "sdk".
+  Boolean(r.promptSource) && r.isMeta !== true && r.promptSource !== "system" && r.origin?.kind !== "task-notification";
 
 /** The text of a message's `content`, which is a string or a block array. */
 function textOf(content: unknown): string | null {
@@ -260,21 +244,14 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
           if (rec.isApiErrorMessage && text) delta.apiErrors.push({ messageId: id, ts: ts ?? 0, text: text.slice(0, 300) });
           break;
         }
-        delta.requests.push({
-          messageId: id,
-          ts: ts ?? 0,
-          ...usageOf(rec),
-          stopReason: rec.message?.stop_reason ?? null,
-          serviceTier: rec.message?.usage?.service_tier ?? null,
-        });
+        delta.requests.push({ messageId: id, ts: ts ?? 0, ...usageOf(rec) });
         break;
       }
       case "user": {
         // Records without promptSource are tool results, not turns. SDK sessions use
         // "sdk"; filtering to "typed" would report 0 turns for all of them.
         if (rec.promptSource) {
-          // Background-task reports are automatic even when they arrive as "sdk".
-          const injected = rec.isMeta === true || rec.promptSource === "system" || rec.origin?.kind === "task-notification";
+          const injected = !isRealPrompt(rec);
           if (!injected) delta.turnIds.push(rec.uuid ?? null);
           if (injected ? delta.introPrompt === null : delta.firstPrompt === null) {
             const t = textOf(rec.message?.content);

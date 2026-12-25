@@ -1,10 +1,8 @@
-import type { loadConfig } from "../config.js";
+import type { Config } from "../config.js";
 import type { DB } from "../db.js";
 import { costPartsOf } from "../pricing.js";
 import type { CauseSplit, RebuildCause } from "../../shared/deep.js";
 import type { DeepDb } from "./store.js";
-
-export type Config = ReturnType<typeof loadConfig>;
 
 export interface FileRow { id: number; path: string; session_id: string; agent_id: string | null; size: number; mtime: number; lines: number }
 export interface CallDbRow {

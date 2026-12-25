@@ -11,6 +11,9 @@ const row = (sessionId: string, over: Partial<LineageSession> = {}): LineageSess
   ({ sessionId, title: sessionId, parentId: null, coordinatorId: null, project: null, live: "ended", lastActivityAt: 1, models: [], agents: [], rollup: { costUsd: 1 }, ...over }) as unknown as LineageSession;
 const keys = (l: ReturnType<typeof layout>): string[] => l.nodes.map((n) => n.key);
 
+/** A filter that leaves everything in. */
+const none = readFilter(new URLSearchParams());
+
 describe("the map", () => {
   it("puts a parent one column before its children, level with the first", () => {
     const { nodes, edges } = layout([row("p"), row("a", { parentId: "p" }), row("b", { parentId: "p" })]);
@@ -154,7 +157,6 @@ describe("the models of a session", () => {
 });
 
 describe("the filters of the map", () => {
-  const none = readFilter(new URLSearchParams());
   const rows = [
     row("root", { projectGroup: "a", cwd: "/w/a", models: ["claude-opus-4-8"] }),
     row("mid", { projectGroup: "a", cwd: "/w/a/sub", parentId: "root", live: "busy" }),
@@ -205,7 +207,6 @@ describe("the filters of the map", () => {
 
 describe("what the lists of filters offer", () => {
   const facet = (key: string): (typeof FACETS)[number] => FACETS.find((f) => f.key === key)!;
-  const none = readFilter(new URLSearchParams());
   it("leaves out a list that cannot tell the sessions apart", () => {
     expect(tellsApart(facet("folder"), [row("a", { cwd: "/w/a" }), row("b", { cwd: "/w/a" })])).toBe(false);
     expect(tellsApart(facet("branch"), [row("a", { gitBranch: "main" }), row("b")])).toBe(true);

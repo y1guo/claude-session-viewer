@@ -2,10 +2,10 @@ import { Hono } from "hono";
 import type { Config } from "./config.js";
 import { contextLimitFor, loadConfig } from "./config.js";
 import type { DB } from "./db.js";
-import { getBoilerplate, getMeta } from "./db.js";
+import { getBoilerplate, getMeta, sessionsById } from "./db.js";
 import { readLiveSessions, statusFor } from "./live.js";
 import { sumCost } from "../shared/cost.js";
-import { computeStats, type Bucket } from "./stats.js";
+import { computeStats } from "./stats.js";
 import { titleFor, type TitleContext } from "./title.js";
 import type {
   AgentRow,
@@ -21,6 +21,7 @@ import type {
   TimelineSession,
   UiConfig,
 } from "../shared/types.js";
+import type { Bucket } from "../shared/stats.js";
 
 interface SessionRecord {
   session_id: string;
@@ -49,15 +50,10 @@ interface SessionRecord {
   active_seconds: number;
   api_calls: number;
   peak_context: number;
-  final_context: number;
   peak_model: string | null;
   output_tokens: number;
-  input_tokens: number;
-  cache_read: number;
-  cache_creation: number;
   models: string;
   rollup_calls: number;
-  rollup_peak: number;
   rollup_output: number;
   agent_count: number;
   cost_usd: number | null;
@@ -79,9 +75,7 @@ const SORTABLE: Record<string, string> = {
 
 interface AgentRecord {
   agent_id: string;
-  session_id: string;
   parent_agent_id: string | null;
-  spawn_depth: number;
   agent_type: string | null;
   description: string | null;
   started_at: number | null;
@@ -114,23 +108,13 @@ function rowContext(db: DB): RowContext {
   };
 }
 
-/** SQLite caps bound parameters, so read rows by id in chunks. */
-function sessionsById(db: DB, ids: string[]): SessionRecord[] {
-  const out: SessionRecord[] = [];
-  for (let i = 0; i < ids.length; i += 500) {
-    const slice = ids.slice(i, i + 500);
-    out.push(...(db.prepare(`SELECT * FROM session WHERE session_id IN (${slice.map(() => "?").join(",")})`).all(...slice) as SessionRecord[]));
-  }
-  return out;
-}
-
 /** Parents, their parents and so on, of `rows`, leaving out sessions already in `rows`. */
 function ancestorsOf(db: DB, rows: SessionRecord[]): SessionRecord[] {
   const seen = new Set(rows.map((r) => r.session_id));
   const out: SessionRecord[] = [];
   for (let level = rows; level.length > 0; ) {
     const missing = [...new Set(level.map((r) => r.parent_session_id))].filter((id): id is string => id !== null && !seen.has(id));
-    level = sessionsById(db, missing);
+    level = sessionsById<SessionRecord>(db, "*", missing);
     for (const id of missing) seen.add(id); // including deleted transcripts, or a cycle
     out.push(...level);
   }
@@ -159,25 +143,20 @@ function toRow(r: SessionRecord, ctx: RowContext): SessionRow {
     userTurns: r.user_turns,
     apiCalls: r.api_calls,
     peakContext: r.peak_context,
-    finalContext: r.final_context,
     activeSeconds: Math.round(r.active_seconds),
     models,
     outputTokens: r.output_tokens,
-    inputTokens: r.input_tokens,
-    cacheRead: r.cache_read,
-    cacheCreation: r.cache_creation,
     // Measured against the model that actually produced the peak — see db.peak_model.
     contextLimit: contextLimitFor(r.peak_model, cfg),
     costUsd: r.cost_usd,
     rollup: {
       apiCalls: r.rollup_calls,
-      peakContext: r.rollup_peak,
       outputTokens: r.rollup_output,
       agentCount: r.agent_count,
       costUsd: r.rollup_cost_usd,
     },
     live: statusFor(r.session_id, r.last_activity_at, live),
-    ...(liveEntry ? { liveName: liveEntry.name ?? undefined, pid: liveEntry.pid } : {}),
+    ...(liveEntry ? { liveName: liveEntry.name ?? undefined } : {}),
   };
 }
 
@@ -467,7 +446,7 @@ export function createRoutes(db: DB): Hono {
 
     const ctx = rowContext(db);
     const session = toRow(rec, ctx);
-    const parent = rec.parent_session_id ? sessionsById(db, [rec.parent_session_id])[0] : undefined;
+    const parent = rec.parent_session_id ? sessionsById<SessionRecord>(db, "*", [rec.parent_session_id])[0] : undefined;
     const children = db
       .prepare("SELECT * FROM session WHERE parent_session_id = ? ORDER BY started_at")
       .all(id) as SessionRecord[];
@@ -475,9 +454,7 @@ export function createRoutes(db: DB): Hono {
       const usage = usageBy.get(a.agent_id) ?? [];
       return {
         agentId: a.agent_id,
-        sessionId: a.session_id,
         parentAgentId: a.parent_agent_id,
-        spawnDepth: a.spawn_depth,
         agentType: a.agent_type,
         description: a.description,
         startedAt: a.started_at,

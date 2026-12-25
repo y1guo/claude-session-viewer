@@ -1,5 +1,5 @@
 import type { DeepEvent, RebuildCause } from "../../shared/deep.js";
-import { SYNTHETIC_MODEL, usageOf } from "../parse.js";
+import { isRealPrompt, num, SYNTHETIC_MODEL, usageOf } from "../parse.js";
 import { unwrapPrompt } from "../prompt.js";
 import { createHash } from "node:crypto";
 import { closeSync, openSync, readSync } from "node:fs";
@@ -22,9 +22,9 @@ const REBUILD_MIN = 20_000;
 const PENDING_IN_MEMORY = 400;
 
 export interface LineRow { n: number; off: number; len: number; kind: string; ts: number | null }
-export interface MsgRow { idx: number; role: string; sizes: Sizes; lines: number[]; form: Form }
-export interface ReqRow { idx: number; line: number; base: number | null; keep: number; tail: number[]; shape: string; missing: number }
-export interface ShapeRow { hash: string; sys: number; tools: number; line: number; detail: [name: string, chars: number][] }
+export interface MsgRow { idx: number; role: string; lines: number[]; form: Form }
+export interface ReqRow { idx: number; base: number | null; keep: number; tail: number[]; shape: string }
+export interface ShapeRow { hash: string; sys: number; line: number; detail: [name: string, chars: number][] }
 /** blob: the message as recorded. row(s): the transcript rows it was built from. */
 type Form = "blob" | "rows" | "nothink";
 
@@ -60,8 +60,18 @@ export interface Batch {
 
 interface Block { type?: string; text?: string; thinking?: string; id?: string; name?: string; input?: unknown; tool_use_id?: string; content?: unknown; is_error?: boolean }
 interface Message { role: string; content: unknown }
-/* eslint-disable-next-line @typescript-eslint/no-explicit-any */
 type Rec = Record<string, any>;
+
+export function readLine(fd: number, off: number, len: number): string {
+  const buf = Buffer.allocUnsafe(len);
+  let got = 0;
+  while (got < len) {
+    const n = readSync(fd, buf, got, len - got, off + got);
+    if (n <= 0) break;
+    got += n;
+  }
+  return buf.toString("utf8", 0, got);
+}
 
 /** JSON with keys sorted at every level, which is what Claude Code hashes a message as. */
 function canonical(v: unknown): string {
@@ -86,7 +96,7 @@ function contentChars(content: unknown): number {
 const REMINDER = /<system-reminder>[\s\S]*?<\/system-reminder>/g;
 export const isSummary = (text: string): boolean => text.trimStart().startsWith("This session is being continued from a previous conversation");
 
-export interface Part { layer: number; type: string; chars: number; name?: string; text: string; id?: string }
+export interface Part { layer: number; type: string; chars: number; name?: string; text: string }
 
 /** Split one message into the parts that belong to different layers. */
 export function partsOf(m: Message): Part[] {
@@ -94,10 +104,10 @@ export function partsOf(m: Message): Part[] {
   for (const b of blocksOf(m.content)) {
     if (b.type === "tool_result") {
       const text = typeof b.content === "string" ? b.content : blocksOf(b.content).map((x) => x.text ?? `[${x.type}]`).join("\n");
-      out.push({ layer: RES, type: "tool_result", chars: contentChars(b.content), text, id: b.tool_use_id });
+      out.push({ layer: RES, type: "tool_result", chars: contentChars(b.content), text });
     } else if (b.type === "tool_use" || b.type === "server_tool_use") {
       const text = JSON.stringify(b.input ?? {});
-      out.push({ layer: CLAUDE, type: "tool_use", chars: text.length + (b.name?.length ?? 0), name: b.name, text, id: b.id });
+      out.push({ layer: CLAUDE, type: "tool_use", chars: text.length + (b.name?.length ?? 0), name: b.name, text });
     } else if (b.type === "thinking") {
       const text = b.thinking ?? "";
       out.push({ layer: CLAUDE, type: "thinking", chars: text.length, text });
@@ -161,10 +171,6 @@ export function kindOf(r: Rec): string {
   return type;
 }
 
-/** Prompts a person or program sent, not the automatic messages Claude Code adds. */
-export const isRealPrompt = (r: Rec): boolean =>
-  Boolean(r.promptSource) && r.isMeta !== true && r.promptSource !== "system" && r.origin?.kind !== "task-notification";
-
 /** What an attachment loaded, by name, when Claude Code recorded one. */
 function loadsOf(a: Rec, rendered: number): [name: string, chars: number][] {
   const length = (v: unknown): number => (typeof v === "string" ? v.length : 0);
@@ -181,14 +187,13 @@ function loadsOf(a: Rec, rendered: number): [name: string, chars: number][] {
 }
 
 const textOf = (content: unknown): string => blocksOf(content).filter((b) => b.type === "text" && b.text).map((b) => b.text!).join("\n");
-const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
 interface PendingRow { n: number; off: number; len: number; msg: Message | null; run: number; id: string | null; hashed: boolean }
 /** The messages of a request: what it kept of the one before, and its own. -1 stands for one that is not in the transcript. */
 export const nextList = (before: number[], keep: number, tail: number[]): number[] =>
   [...before.slice(0, keep), ...Array<number>(Math.max(0, keep - before.length)).fill(-1), ...tail];
 
-interface Request { idx: number; base: string | null; keep: number; tail: number[]; shape: string; ts: number | null; missing: number }
+interface Request { idx: number; base: string | null; keep: number; tail: number[]; shape: string; ts: number | null }
 
 /**
  * Reads one transcript, in as many pieces as it is written. It keeps what later lines refer
@@ -309,7 +314,7 @@ export class TranscriptParser {
     switch (r.type) {
       case "api-request-blob": this.addMsg(String(r.hash), r.message as Message, [n], "blob"); break;
       case "api-request-shape": this.shape(r, n); break;
-      case "api-request": this.request(r, n, ts, fd); break;
+      case "api-request": this.request(r, ts, fd); break;
       case "assistant": this.assistant(r, n, off, len, ts); break;
       case "user": this.user(r, n, off, len, ts); break;
       case "attachment": {
@@ -344,7 +349,7 @@ export class TranscriptParser {
     const sizes = sizesOf(m);
     this.msgs.push(sizes);
     this.msgByHash.set(hash, idx);
-    this.batch.msgs.push({ idx, role: m.role, sizes, lines, form });
+    this.batch.msgs.push({ idx, role: m.role, lines, form });
     return idx;
   }
 
@@ -355,10 +360,10 @@ export class TranscriptParser {
     const detail = tools.map((t): [string, number] => [String(t.name ?? t.type ?? "tool"), JSON.stringify(t).length]);
     const row = { sys: contentChars(r.shape?.system), tools: detail.reduce((s, d) => s + d[1], 0) };
     this.shapes.set(hash, row);
-    this.batch.shapes.push({ hash, ...row, line: n, detail });
+    this.batch.shapes.push({ hash, sys: row.sys, line: n, detail });
   }
 
-  private request(r: Rec, n: number, ts: number | null, fd: number): void {
+  private request(r: Rec, ts: number | null, fd: number): void {
     // Written twice, it is still one request.
     if (this.requests.has(String(r.id))) return;
     const hashes = (Array.isArray(r.tail) ? r.tail : []) as string[];
@@ -366,10 +371,9 @@ export class TranscriptParser {
     if (hashes.some((h) => !this.msgByHash.has(h))) this.hashPending(fd);
     const tail = hashes.map((h) => this.msgByHash.get(h) ?? -1);
     const base = typeof r.base === "string" ? r.base : null;
-    const missing = tail.filter((t) => t < 0).length + (base && !this.requests.has(base) ? 1 : 0);
-    const req: Request = { idx: this.requests.size, base, keep: num(r.keep), tail, shape: String(r.shapeHash), ts, missing };
+    const req: Request = { idx: this.requests.size, base, keep: num(r.keep), tail, shape: String(r.shapeHash), ts };
     this.requests.set(String(r.id), req);
-    this.batch.reqs.push({ idx: req.idx, line: n, base: base ? (this.requests.get(base)?.idx ?? null) : null, keep: req.keep, tail, shape: req.shape, missing });
+    this.batch.reqs.push({ idx: req.idx, base: base ? (this.requests.get(base)?.idx ?? null) : null, keep: req.keep, tail, shape: req.shape });
   }
 
   /** Name every message built from the rows since the last request by its hash. */
@@ -411,10 +415,8 @@ export class TranscriptParser {
   }
 
   private reread(fd: number, p: PendingRow): Message | null {
-    const buf = Buffer.allocUnsafe(p.len);
-    readSync(fd, buf, 0, p.len, p.off);
     try {
-      return (JSON.parse(buf.toString("utf8")) as { message: Message }).message;
+      return (JSON.parse(readLine(fd, p.off, p.len)) as { message: Message }).message;
     } catch {
       return null;
     }

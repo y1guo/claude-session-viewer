@@ -10,8 +10,8 @@ const db = new Database(dbPath(), { readonly: true });
 const session = (id: string) =>
   db
     .prepare(
-      `SELECT session_id, user_turns, api_calls, peak_context, final_context, agent_count,
-              rollup_calls, rollup_peak, active_seconds, project_group, entrypoint, cwd
+      `SELECT session_id, user_turns, api_calls, peak_context, agent_count,
+              rollup_calls, active_seconds, project_group, entrypoint, cwd
        FROM session WHERE session_id = ?`,
     )
     .get(id) as Record<string, unknown> | undefined;
