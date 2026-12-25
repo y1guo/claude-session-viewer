@@ -75,6 +75,7 @@
   .options [role="option"] { border-radius: 12px; color: var(--ink); }
   .options [role="option"].on { background: color-mix(in srgb, var(--ink) 8%, transparent); }
   .options [aria-selected="true"], .options [aria-selected="true"].on { background: var(--chosen); color: var(--on-chosen); }
+  .options [aria-selected="true"].on { background: color-mix(in srgb, var(--on-chosen) 14%, var(--chosen)); }
 
   .hint, .tip { border-radius: 12px; background: light-dark(#f3edf7, #2b2930); color: var(--ink2); box-shadow: 0 1px 2px #0000004d, 0 2px 6px 2px #00000026; } .hint b, .tip b { color: var(--ink); } .tip span { opacity: 1; }
   .box, .set > aside.total { border-radius: 28px; }

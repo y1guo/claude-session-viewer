@@ -1,4 +1,5 @@
 import type { CauseKey, CauseSplit, LayerKey, RebuildCause, SetupItem } from "../shared/deep.js";
+import type { SessionRow } from "../shared/types.js";
 
 export { clock, plural, relative, tokens, usd } from "../web/format.js";
 
@@ -23,6 +24,10 @@ export function bytes(n: number): string {
   return `${(n / 1e9).toFixed(1)} GB`;
 }
 
+/** What someone searches for: every word has to be there, wherever it stands. */
+export const wordsOf = (text: string): string[] => text.toLowerCase().split(/\s+/).filter(Boolean);
+export const hasWords = (text: string, words: string[]): boolean => words.every((w) => text.toLowerCase().includes(w));
+
 export const dayName = (ts: number): string => new Date(ts).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
 /** A day and a time without seconds. */
 export const dayTime = (ts: number): string => new Date(ts).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -33,6 +38,14 @@ export function modelName(id: string | null): string {
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(id ?? "");
   return m ? `${m[1]![0]!.toUpperCase()}${m[1]!.slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : (id ?? "Unknown model");
 }
+
+export const STATE: Record<SessionRow["live"], { name: string; className: string; what: string }> = {
+  busy: { name: "Working", className: "working", what: "Claude is busy, or waits for you to allow something. Claude Code does not record which." },
+  idle: { name: "Your turn", className: "waiting", what: "Claude has finished and the session is open." },
+  running: { name: "Open", className: "open", what: "A program runs this session, for example through the Agent SDK." },
+  recent: { name: "Active recently", className: "open", what: "Something was written in the last five minutes, but Claude Code does not list the session as open." },
+  ended: { name: "Closed", className: "", what: "No longer open. It can still be resumed." },
+};
 
 export const LAYER: { key: LayerKey; name: string; what: string }[] = [
   { key: "sys", name: "Claude Code’s instructions", what: "The text that Claude Code puts before every conversation." },

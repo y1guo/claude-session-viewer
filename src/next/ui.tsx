@@ -3,7 +3,7 @@ import type { CauseSplit, Lane, LayerKey, Scale } from "../shared/deep.js";
 import { CAUSES } from "../shared/deep.js";
 import type { SessionRow } from "../shared/types.js";
 import { prefetch, useApp, type Source } from "./data.js";
-import { CAUSE, plainSplit, sum, tokens, usd } from "./format.js";
+import { CAUSE, plainSplit, STATE, sum, tokens, usd } from "./format.js";
 import { go, sessionUrl } from "./route.js";
 
 export const paint = (key: LayerKey): string => `var(--${key})`;
@@ -163,13 +163,6 @@ export function LaneShape({ lane, from, to, full }: { lane: Lane; from: number; 
   return <Bands points={points} full={full} tall={tallness(Math.max(0, ...points.map((p) => p[2])), full)} />;
 }
 
-export const STATE: Record<SessionRow["live"], { name: string; className: string; what: string }> = {
-  busy: { name: "Working", className: "working", what: "Claude is busy, or waits for you to allow something. Claude Code does not record which." },
-  idle: { name: "Your turn", className: "waiting", what: "Claude has finished and the session is open." },
-  running: { name: "Open", className: "open", what: "A program runs this session, for example through the Agent SDK." },
-  recent: { name: "Active recently", className: "open", what: "Something was written in the last five minutes, but Claude Code does not list the session as open." },
-  ended: { name: "Closed", className: "", what: "No longer open. It can still be resumed." },
-};
 export function State({ of, children }: { of: SessionRow; children?: ReactNode }): JSX.Element {
   return (
     <span className="state">

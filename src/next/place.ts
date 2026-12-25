@@ -1,3 +1,16 @@
+/**
+ * Where a list with a field on top goes: the field exactly over the button, and the rows below it,
+ * or above it when only that side has the room. It has one fixed side, so that it can get shorter
+ * while someone types.
+ */
+export function placeField(button: { top: number; height: number }, count: number, screen: number, pad = 4, edge = 8): { up: boolean; height: number } {
+  const whole = (count + 1) * button.height + 3 * pad;
+  const below = screen - edge - (button.top - pad);
+  const above = button.top + button.height + pad - edge;
+  const up = below < Math.min(whole, (ROOMY + 1) * button.height) && above > below;
+  return { up, height: Math.min(whole, up ? above : below) };
+}
+
 export interface Place { top: number; height: number; scroll: number }
 
 /** Rows a list must be able to show, if it has that many, before it opens over its button. */

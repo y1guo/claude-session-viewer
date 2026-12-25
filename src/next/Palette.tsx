@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { SearchHit } from "../shared/deep.js";
 import { useApp } from "./data.js";
-import { relative } from "./format.js";
+import { hasWords, relative, wordsOf } from "./format.js";
 import { go, sessionUrl, urlOf } from "./route.js";
 import { useDialog } from "./Source.js";
 
@@ -61,8 +61,8 @@ export function Palette({ open, onClose }: { open: boolean; onClose: () => void 
   }, [open]);
   useEffect(() => setAt(0), [q]);
 
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const has = (s: string): boolean => words.every((w) => s.toLowerCase().includes(w));
+  const words = wordsOf(q);
+  const has = (s: string): boolean => hasWords(s, words);
   const pages = PAGES.filter(([name, , what]) => has(`${name} ${what}`)).map(([name, path, what]) => ({ key: `p${path}`, group: "Pages", url: urlOf(path), main: <b>{name}</b>, side: what }));
   const named = sessions.filter((s) => has(`${s.title} ${s.projectGroup} ${s.sessionId}`)).slice(0, words.length ? 8 : 6)
     .map((s) => ({ key: s.sessionId, group: words.length ? "Sessions" : "Recent sessions", url: sessionUrl(s.sessionId), main: <b>{s.title}</b>, side: relative(s.lastActivityAt) }));
