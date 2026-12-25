@@ -4,7 +4,7 @@ import { useApi, useApp, type Source } from "../data.js";
 import { CALL } from "../glossary.js";
 import { exact, hardlyUsed, isBuiltIn, plural, sum, tokens, usd } from "../format.js";
 import { useRoute } from "../route.js";
-import { Empty, Fact, Head, Loading, pct, Problem, Say, SourceButton, Swatch } from "../ui.js";
+import { Empty, Fact, Head, Loading, paint, pct, Problem, Say, SourceButton, Swatch } from "../ui.js";
 import { Ranges, rangeStart } from "./MapView.js";
 
 const source = (showCost: boolean): Source => ({
@@ -63,7 +63,7 @@ export function Setup(): JSX.Element {
                 const on = !off.has(i.id);
                 return (
                   <li key={i.id} className={on ? "" : "off"}>
-                    {isBuiltIn(i) ? <span className="lock mute small">Always</span> : <button className="toggle" role="switch" aria-checked={on} aria-label={i.name} onClick={() => flip(i.id)}><i aria-hidden="true" /></button>}
+                    {isBuiltIn(i) ? <span className="mute small">Always</span> : <button className="toggle" role="switch" aria-checked={on} aria-label={i.name} onClick={() => flip(i.id)}><i aria-hidden="true" /></button>}
                     <div className="what">
                       <span className="name"><Swatch of={i.layer} /><b data-tip={i.name}>{i.name.startsWith("/") ? i.name.split("/").slice(-2).join("/") : i.name}</b></span>
                       <span className="mute small">
@@ -71,7 +71,7 @@ export function Setup(): JSX.Element {
                         {i.children && <button className="quiet" aria-expanded={open === i.id} onClick={() => setOpen(open === i.id ? null : i.id)}>{open === i.id ? "Hide its tools" : `Its ${plural(i.children.length, "tool")}`}</button>}
                       </span>
                     </div>
-                    <span className="bar"><i style={{ ...pct((showCost ? i.cost : i.tokens) / max), background: `var(--${i.layer})` }} /></span>
+                    <span className="bar"><i style={{ ...pct((showCost ? i.cost : i.tokens) / max), background: paint(i.layer) }} /></span>
                     <span className="num">{tokens(i.tokens)}{showCost && <small>{usd(i.cost)}</small>}</span>
                     {open === i.id && <ul className="kids">{i.children!.map((k) => <li key={k.name}><span>{k.name.replace(/^mcp__.+?__/, "")}</span><span className="mute">{k.uses ? plural(k.uses, "use") : "Never used"}</span><span className="num">{tokens(k.tokens)}</span></li>)}</ul>}
                   </li>
@@ -83,7 +83,7 @@ export function Setup(): JSX.Element {
           <aside className="total" aria-live="polite">
             <span className="mute">An average call carries</span>
             <b>{tokens(Math.round(perCall(items) - perCall(gone)))}</b>
-            <div className="stack" aria-hidden="true">{items.map((i) => <i key={i.id} style={{ flexGrow: off.has(i.id) ? 0 : i.tokens * i.calls, background: `var(--${i.layer})` }} />)}</div>
+            <div className="stack" aria-hidden="true">{items.map((i) => <i key={i.id} style={{ flexGrow: off.has(i.id) ? 0 : i.tokens * i.calls, background: paint(i.layer) }} />)}</div>
             <p>{off.size ? <><Say plain={`${tokens(Math.round(perCall(gone)))} fewer tokens a call.`}>{`${tokens(Math.round(perCall(gone)))} fewer tokens in every call.`}</Say>{showCost && ` ${usd(sum(gone.map((i) => i.cost)))} less over this time.`}</> : showCost ? `${usd(cost)} over this time, for the setup alone.` : "Nothing is switched off."}</p>
           </aside>
         </div>

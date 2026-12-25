@@ -114,7 +114,7 @@ export default function Timeline({ url, showCost, tick }: { url: UrlState; showC
         return { name, lanes, top, sessions };
       });
 
-    return { rows, height: Math.max(120, y + 10), x, plotW, span };
+    return { rows, height: Math.max(120, y + 10), x };
   }, [data, width]);
 
   // One Tab stop for all the bars, since there can be hundreds: where the reader last was.
@@ -161,7 +161,7 @@ export default function Timeline({ url, showCost, tick }: { url: UrlState; showC
             <text x={0} y={row.top + GROUP_PAD - 6} className="group-label">
               {row.name.length > 19 ? `${row.name.slice(0, 18)}…` : row.name}
             </text>
-            <text x={LABEL_W - 12} y={row.top + GROUP_PAD - 6} textAnchor="end" className="group-count">
+            <text x={LABEL_W - 12} y={row.top + GROUP_PAD - 6} textAnchor="end">
               {row.sessions.length}
             </text>
             {row.lanes.map((lane, li) =>
@@ -218,7 +218,7 @@ export default function Timeline({ url, showCost, tick }: { url: UrlState; showC
                       return (
                         <rect
                           key={a.agentId}
-                          className="mark agent-bar"
+                          className="mark"
                           x={ax}
                           y={y + LANE_H - 4}
                           width={aw}

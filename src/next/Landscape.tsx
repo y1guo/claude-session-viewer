@@ -3,7 +3,7 @@ import type { DeepCall, DeepEvent, DeepTool, Scale } from "../shared/deep.js";
 import { clock, LAYER, REBUILD, span, tokens } from "./format.js";
 import { calm } from "./route.js";
 import { useApp } from "./data.js";
-import { scaleLine } from "./ui.js";
+import { paint, scaleLine } from "./ui.js";
 
 const H = 340;
 const AXIS = 26;
@@ -98,7 +98,6 @@ export function Landscape({ calls, tools, events, at, onAt, layer, limit, scale,
     const [p, q] = target.current;
     if (at < p || at >= q) move(at < p ? at - (q - p) * 0.15 : at - (q - p) * 0.85, q - p);
     // Only when another call is chosen: a refresh must not pull the view back.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [at]);
 
   const zoom = useCallback((factor: number, around: number) => {
@@ -155,7 +154,7 @@ export function Landscape({ calls, tools, events, at, onAt, layer, limit, scale,
 
   const cursor = x(at + 0.5);
   const stretch = `matrix(${width / (b - a)} 0 0 1 ${(-a * width) / (b - a)} 0)`;
-  const layers = paths.map((d, k) => <path key={k} d={d} fill={`var(--${LAYER[k]!.key})`} className={layer === null || layer === k ? "" : "dim"} />);
+  const layers = paths.map((d, k) => <path key={k} d={d} fill={paint(LAYER[k]!.key)} className={layer === null || layer === k ? "" : "dim"} />);
   const hot = hover !== null && hover !== at ? calls[hover] : undefined;
 
   return (

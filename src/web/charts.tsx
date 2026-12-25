@@ -3,7 +3,7 @@ import { Fragment, useState, type ReactNode } from "react";
 /**
  * Hand-rolled SVG chart primitives.
  *
- * Conventions applied throughout (see the dataviz method):
+ * Conventions applied throughout:
  *  - bars capped at 24px with a 2px surface gap between touching marks;
  *  - rounded data-end, square at the baseline;
  *  - hairline solid gridlines, never dashed;
@@ -30,7 +30,6 @@ interface TipState {
 
 /** Shared tooltip surface; `useTooltip` wires the handlers onto any mark. */
 export function useTooltip(): {
-  tip: TipState | null;
   show: (e: { clientX: number; clientY: number }, title: string, rows: TooltipRow[]) => void;
   hide: () => void;
   node: ReactNode;
@@ -49,12 +48,12 @@ export function useTooltip(): {
             {r.colorVar && <span className="tooltip-line" style={{ background: `var(${r.colorVar})` }} />}
             {r.label}
           </span>
-          <span className="tooltip-value">{r.value}</span>
+          <span>{r.value}</span>
         </div>
       ))}
     </div>
   ) : null;
-  return { tip, show, hide, node };
+  return { show, hide, node };
 }
 
 export interface StackSeries {
@@ -69,17 +68,16 @@ export function StackedColumns({
   labels,
   series,
   format,
-  height = 220,
 }: {
   labels: string[];
   series: StackSeries[];
   format: (n: number) => string;
-  height?: number;
 }): JSX.Element {
   const { show, hide, node } = useTooltip();
   if (labels.length === 0) return <p className="muted pad">No data in this range.</p>;
 
   const width = 900;
+  const height = 220;
   const padLeft = 52;
   const padBottom = 24;
   const padTop = 8;
@@ -91,7 +89,6 @@ export function StackedColumns({
   const band = plotW / labels.length;
   const barW = Math.min(24, Math.max(3, band - 6));
 
-  // Round the axis to clean numbers; the ticks carry what isn't directly labelled.
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * max);
 
   return (
@@ -166,17 +163,9 @@ export function StackedColumns({
 }
 
 /** Horizontal bars for a single measure across nominal categories: one hue for all. */
-export function BarList({
-  rows,
-  format,
-  max,
-}: {
-  rows: { name: string; value: number; detail?: string }[];
-  format: (n: number) => string;
-  max?: number;
-}): JSX.Element {
+export function BarList({ rows }: { rows: { name: string; value: number; detail: string }[] }): JSX.Element {
   if (rows.length === 0) return <p className="muted pad">Nothing in this range.</p>;
-  const top = max ?? Math.max(...rows.map((r) => r.value), 1);
+  const top = Math.max(...rows.map((r) => r.value), 1);
   return (
     <div className="bar-list">
       {rows.map((r) => (
@@ -187,7 +176,7 @@ export function BarList({
           <span className="bar-track">
             <span className="bar-fill" style={{ width: `${Math.max(1, (r.value / top) * 100)}%` }} />
           </span>
-          <span className="bar-value">{r.detail ?? format(r.value)}</span>
+          <span className="bar-value">{r.detail}</span>
         </div>
       ))}
     </div>
@@ -226,7 +215,7 @@ export function Heatmap({ cells }: { cells: { day: number; hour: number; apiCall
               return (
                 <div
                   key={`${d}-${h}`}
-                  className="heat-cell mark"
+                  className="heat-cell"
                   style={{ background: `var(${stepFor(v)})` }}
                   tabIndex={v > 0 ? 0 : -1}
                   onMouseMove={(e) => show(e, `${day} ${String(h).padStart(2, "0")}:00`, [{ label: "API calls", value: v.toLocaleString() }])}

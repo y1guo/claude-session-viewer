@@ -103,7 +103,7 @@ function AgentTable({ data, showCost }: { data: SessionDetailResponse; showCost:
           depth,
           label: (
             <>
-              <span className="agent-type">{type}</span> <span className="muted">{a.description ?? ""}</span>
+              {type} <span className="muted">{a.description ?? ""}</span>
             </>
           ),
           type,
@@ -122,7 +122,7 @@ function AgentTable({ data, showCost }: { data: SessionDetailResponse; showCost:
     <th className={numeric ? "num" : undefined} aria-sort={sortKey !== key ? undefined : dir === "desc" ? "descending" : "ascending"}>
       <button className="sortable" onClick={() => toggleSort(key)}>
         {label}
-        {sortKey === key && <span className="caret" aria-hidden>{dir === "desc" ? " ▾" : " ▴"}</span>}
+        {sortKey === key && <span aria-hidden>{dir === "desc" ? " ▾" : " ▴"}</span>}
       </button>
     </th>
   );
@@ -161,7 +161,7 @@ function AgentTable({ data, showCost }: { data: SessionDetailResponse; showCost:
         </thead>
         <tbody>
           {lines.map((l) => (
-            <tr key={l.key} className={l.depth === 0 ? "main-agent" : undefined}>
+            <tr key={l.key}>
               <td style={{ paddingLeft: l.depth * 14 }}>{l.label}</td>
               <RunsAs usage={l.usage} />
               <td className="num">{l.apiCalls}</td>

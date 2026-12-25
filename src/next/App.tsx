@@ -2,15 +2,17 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState, type CSSP
 import type { DeepStatus } from "../shared/deep.js";
 import type { SessionsResponse, UiConfig } from "../shared/types.js";
 import { get, useRefresh } from "../web/api.js";
+import { isOpen } from "../web/tree.js";
 import { classicUrl } from "../web/versions.js";
 import { AppContext, useAnswer, useApp, type Source } from "./data.js";
 import { Edge, savedWidth } from "./Edge.js";
 import { clock, exact, relative, STATE } from "./format.js";
 import { useOpened } from "./opened.js";
+import { FOOT, NAV } from "./pages.js";
 import { Palette } from "./Palette.js";
 import { urlOf, useRoute, type View } from "./route.js";
 import { SourceDrawer } from "./Source.js";
-import { linkTo, Loading, Problem, sessionLink } from "./ui.js";
+import { Icon, linkTo, Loading, Problem, sessionLink } from "./ui.js";
 import { Guide } from "./views/Guide.js";
 import { Tips } from "./Tip.js";
 import { MapView } from "./views/MapView.js";
@@ -21,18 +23,6 @@ import { Sessions } from "./views/Sessions.js";
 import { Settings } from "./views/Settings.js";
 import { Setup } from "./views/Setup.js";
 import { Spend } from "./views/Spend.js";
-
-const NAV: { view: View; path: string; name: string; icon: JSX.Element }[] = [
-  { view: "now", path: "", name: "Now", icon: <path d="M1.5 9h3.2l2-5.5 3.6 11 2.2-5.5h4" /> },
-  { view: "sessions", path: "sessions", name: "Sessions", icon: <path d="M2 14.5V11l4-3 3 2 3-6.5 4 3v8z" /> },
-  { view: "map", path: "map", name: "Map", icon: <><circle cx="3.5" cy="9" r="2" /><circle cx="14.5" cy="4" r="2" /><circle cx="14.5" cy="14" r="2" /><path d="M5.5 9c4 0 3-5 7-5M5.500 9c4 0 3 5 7 5" /></> },
-  { view: "spend", path: "spend", name: "Spend", icon: <path d="M2 5h14M2 9h9M2 13h5" /> },
-  { view: "setup", path: "setup", name: "Overhead", icon: <path d="M9 2 2 5.500 9 9l7-3.500zM2 9l7 3.500L16 9M2 12.500 9 16l7-3.500" /> },
-];
-const FOOT: typeof NAV = [
-  { view: "settings", path: "settings", name: "Settings", icon: <><path d="M2 5.500h7M13 5.500h3M2 12.500h3M9 12.500h7" /><circle cx="11" cy="5.500" r="2" /><circle cx="7" cy="12.500" r="2" /></> },
-  { view: "guide", path: "guide", name: "Guide", icon: <><circle cx="9" cy="9" r="7" /><path d="M7 7.200a2 2 0 1 1 2.700 1.900c-.5.200-.7.500-.7 1.100M9 12.600v.1" /></> },
-];
 
 /** Pages of words and short lists, which gain nothing from a very wide window. */
 const CALM: View[] = ["settings", "guide"];
@@ -146,7 +136,7 @@ export default function App(): JSX.Element {
           <nav aria-label="Pages">
             {NAV.map((n) => (
               <a key={n.view} {...linkTo(urlOf(n.path))} aria-current={n.view === route.view || (n.view === "sessions" && route.view === "session") ? "page" : undefined}>
-                <svg viewBox="0 0 18 18" aria-hidden="true">{n.icon}</svg>
+                <Icon>{n.icon}</Icon>
                 {n.name}
               </a>
             ))}
@@ -155,8 +145,8 @@ export default function App(): JSX.Element {
           <div className="low">
             <RefreshControl refresh={refresh} />
             <div className="foot">
-              {FOOT.map((n) => <a key={n.view} {...linkTo(urlOf(n.path))} aria-label={n.name} aria-current={n.view === route.view ? "page" : undefined}><svg viewBox="0 0 18 18" aria-hidden="true">{n.icon}</svg>{n.name}</a>)}
-              <a href={classicUrl(location.pathname + location.search)} aria-label="Classic version" data-tip="Open this page in the classic version. A switch there brings you back."><svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 6h11l-3-3M15 12H4l3 3" /></svg>Classic</a>
+              {FOOT.map((n) => <a key={n.view} {...linkTo(urlOf(n.path))} aria-label={n.name} aria-current={n.view === route.view ? "page" : undefined}><Icon>{n.icon}</Icon>{n.name}</a>)}
+              <a href={classicUrl(location.pathname + location.search)} aria-label="Classic version" data-tip="Open this page in the classic version. A switch there brings you back."><Icon><path d="M3 6h11l-3-3M15 12H4l3 3" /></Icon>Classic</a>
             </div>
           </div>
         </aside>
@@ -195,7 +185,7 @@ function Near({ current }: { current: string | null }): JSX.Element {
   const { sessions, byId } = useApp();
   const [opened, add] = useOpened();
   // In the order they were started, which activity does not change.
-  const open = sessions.filter((s) => s.live === "busy" || s.live === "idle" || s.live === "running").sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0));
+  const open = sessions.filter(isOpen).sort((a, b) => (b.startedAt ?? 0) - (a.startedAt ?? 0));
   const before = opened.flatMap((id) => byId.get(id) ?? []).filter((s) => !open.slice(0, NEAR).includes(s)).slice(0, NEAR);
   // A session that is already in sight keeps its place, so that a press moves nothing.
   const inSight = current !== null && opened.includes(current) && [...open.slice(0, NEAR), ...before].some((s) => s.sessionId === current);
@@ -224,7 +214,7 @@ function RefreshControl({ refresh }: { refresh: ReturnType<typeof useRefresh> })
   return (
     <div className="refresh">
       <button className={`btn ${refresh.pending || refresh.failed ? "news" : ""}`} data-tip={`Load everything on this page again. ${refresh.every ? `This also happens every ${refresh.every} seconds` : "The page never does so by itself"}, unless you change it in the settings.`} onClick={refresh.now}>
-        <svg viewBox="0 0 18 18" aria-hidden="true" key={refresh.tick} className={refresh.tick ? "turn" : ""}><path d="M14.500 9a5.500 5.500 0 1 1-1.700-4M14.500 2.500v3.200h-3.200" /></svg>
+        <Icon key={refresh.tick} className={refresh.tick ? "turn" : ""}><path d="M14.500 9a5.500 5.500 0 1 1-1.700-4M14.500 2.500v3.200h-3.200" /></Icon>
         Refresh
       </button>
       <small className="at" role="status">{say}</small>

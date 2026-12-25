@@ -5,11 +5,11 @@ import { originOf } from "../../web/ui.js";
 import { Choice } from "../Choice.js";
 import { useApi, useApp, type Source } from "../data.js";
 import { CALL } from "../glossary.js";
-import { dayTime, exact, LAYER, modelName, moment, plural, REBUILD, span, sum, tokens, toolName, usd } from "../format.js";
+import { agentName, dayTime, exact, LAYER, modelName, moment, plural, REBUILD, span, sum, tokens, toolName, usd } from "../format.js";
 import { Landscape, useWidth } from "../Landscape.js";
 import { go, sessionUrl, setParams, urlOf } from "../route.js";
 import { Ran, RanAs } from "../Ran.js";
-import { CauseStrip, Empty, Fact, linkTo, Loading, pct, Problem, replayPath, SourceButton, State, Swatch, tallness } from "../ui.js";
+import { CauseStrip, Empty, Fact, linkTo, Loading, paint, pct, Problem, replayPath, SourceButton, State, Swatch, tallness } from "../ui.js";
 import { Causes, Heavy, shownSpend, spendSource, Tools, unpriced } from "./Spend.js";
 
 
@@ -66,7 +66,6 @@ export function SessionHead({ id, agent, records, aside }: { id: string; agent: 
     </>
   );
 }
-const agentName = (a: AgentRow): string => a.description ?? a.agentType ?? "Agent";
 
 export function Replay({ id, params }: { id: string; params: URLSearchParams }): JSX.Element {
   const agent = params.get("agent");
@@ -118,7 +117,6 @@ function Scope({ id, agent, data, fresh, asked }: { id: string; agent: string | 
     if (fresh) settled.current = asked;
     setAt(Math.max(0, Math.min(last, (asked ?? last + 1) - 1)));
     // A refresh that adds calls leaves the chosen one alone.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asked, fresh]);
 
   // The address follows the chosen call, so that a link to this moment can be copied.
@@ -215,7 +213,7 @@ function Core({ call, before, top, full, layer, onLayer }: { call: DeepCall; bef
   return (
     <section className="core" aria-label="What Claude was sent">
       <div className={`tube ${layer === null ? "" : "focus"}`} aria-hidden="true">
-        {LAYER.map((l, k) => <div key={l.key} className={layer === k ? "on" : ""} style={{ height: `${(call.layers[k]! / top) * 100}%`, background: `var(--${l.key})` }} />)}
+        {LAYER.map((l, k) => <div key={l.key} className={layer === k ? "on" : ""} style={{ height: `${(call.layers[k]! / top) * 100}%`, background: paint(l.key) }} />)}
         {[full, call.limit].filter((v) => v < top).map((v) => <i key={v} style={{ bottom: `${(v / top) * 100}%` }} />)}
       </div>
       <div className="lay">
@@ -469,7 +467,7 @@ function Inside({ file, call, layer, playing }: { file: number; call: DeepCall; 
                   <button className={chosen === i ? "on" : ""} onPointerEnter={() => setChosen(i)} onFocus={() => setChosen(i)} onClick={() => open(i)}>
                     <span className="what"><Swatch of={LAYER[p.layer]!.key} /><b>{partName(p)}</b><span className="mute">{p.preview}</span></span>
                     <span className="num">{tokens(p.tokens)}</span>
-                    <span className="bar"><i style={{ ...pct(p.tokens / max), background: `var(--${LAYER[p.layer]!.key})` }} /></span>
+                    <span className="bar"><i style={{ ...pct(p.tokens / max), background: paint(LAYER[p.layer]!.key) }} /></span>
                   </button>
                 </li>
               ))}
@@ -499,7 +497,7 @@ function Strata({ parts, layer, chosen, onChoose, onOpen }: { parts: ContextPart
     return i < 0 ? parts.length - 1 : i;
   };
   return (
-    <div className="strata" data-keys>
+    <div data-keys>
       <div
         ref={box} className="bandstrip" tabIndex={0} role="slider" aria-label="Parts of the request in order" aria-valuemin={1} aria-valuemax={parts.length} aria-valuenow={(chosen ?? 0) + 1} aria-valuetext={p ? `${partName(p)}, ${tokens(p.tokens)} tokens` : "Nothing chosen"}
         onPointerMove={(e) => onChoose(find(e.clientX))} onClick={(e) => onOpen(find(e.clientX))}
@@ -514,7 +512,7 @@ function Strata({ parts, layer, chosen, onChoose, onOpen }: { parts: ContextPart
           {parts.map((part, i) => {
             const [from, to] = edges[i]!;
             const w = to - from;
-            return w < 0.25 ? null : <rect key={i} x={from} width={Math.max(0.5, w > 3 ? w - 1 : w)} height="56" fill={`var(--${LAYER[part.layer]!.key})`} opacity={layer !== null && part.layer !== layer ? 0.16 : i % 2 ? 0.82 : 1} />;
+            return w < 0.25 ? null : <rect key={i} x={from} width={Math.max(0.5, w > 3 ? w - 1 : w)} height="56" fill={paint(LAYER[part.layer]!.key)} opacity={layer !== null && part.layer !== layer ? 0.16 : i % 2 ? 0.82 : 1} />;
           })}
           {chosen !== null && edges[chosen] && <rect className="pick" x={Math.max(1, edges[chosen]![0] - 1)} y="1" width={Math.max(3, edges[chosen]![1] - edges[chosen]![0] + 1)} height="54" />}
         </svg>

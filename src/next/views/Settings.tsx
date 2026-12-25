@@ -4,13 +4,12 @@ import { useApp } from "../data.js";
 import { INTERPRETATIONS } from "../glossary.js";
 import { animate, urlOf } from "../route.js";
 import { Looks } from "../looks.js";
-import { Head, linkTo, Segments, Toggle } from "../ui.js";
+import { Head, Icon, linkTo, Segments, Toggle } from "../ui.js";
 
-const icon = (d: JSX.Element): JSX.Element => <svg viewBox="0 0 18 18" aria-hidden="true">{d}</svg>;
 const THEMES = [
-  ["light", <>{icon(<><circle cx="9" cy="9" r="3" /><path d="M9 1.500v1.600M9 14.900v1.600M1.500 9h1.600M14.900 9h1.600M3.700 3.700l1.100 1.100M13.200 13.200l1.100 1.100M3.700 14.300l1.100-1.100M13.200 4.800l1.100-1.100" /></>)}Light</>],
-  ["system", <>{icon(<><circle cx="9" cy="9" r="6.200" /><path d="M9 2.800a6.200 6.200 0 0 1 0 12.400z" fill="currentColor" /></>)}Like the system</>],
-  ["dark", <>{icon(<path d="M15 10.600A6.400 6.400 0 1 1 7.400 3a5.100 5.100 0 0 0 7.600 7.600z" />)}Dark</>],
+  ["light", <><Icon><circle cx="9" cy="9" r="3" /><path d="M9 1.500v1.600M9 14.900v1.600M1.500 9h1.600M14.900 9h1.600M3.700 3.700l1.100 1.100M13.200 13.200l1.100 1.100M3.700 14.300l1.100-1.100M13.200 4.800l1.100-1.100" /></Icon>Light</>],
+  ["system", <><Icon><circle cx="9" cy="9" r="6.200" /><path d="M9 2.800a6.200 6.200 0 0 1 0 12.400z" fill="currentColor" /></Icon>Like the system</>],
+  ["dark", <><Icon><path d="M15 10.600A6.400 6.400 0 1 1 7.400 3a5.100 5.100 0 0 0 7.600 7.600z" /></Icon>Dark</>],
 ] as ["light" | "system" | "dark", JSX.Element][];
 
 function Theme(): JSX.Element {

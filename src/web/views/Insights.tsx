@@ -194,7 +194,6 @@ function Charts({ data, showCost, stale }: { data: StatsResponse; showCost: bool
               value: g.apiCalls,
               detail: showCost && g.costUsd !== null ? `${g.apiCalls.toLocaleString()} · ${usd(g.costUsd)}` : g.apiCalls.toLocaleString(),
             }))}
-            format={(n) => n.toLocaleString()}
           />
         </section>
 
@@ -207,7 +206,6 @@ function Charts({ data, showCost, stale }: { data: StatsResponse; showCost: bool
               value: m.apiCalls,
               detail: showCost && m.costUsd !== null ? `${m.apiCalls.toLocaleString()} · ${usd(m.costUsd)}` : m.apiCalls.toLocaleString(),
             }))}
-            format={(n) => n.toLocaleString()}
           />
         </section>
       </div>

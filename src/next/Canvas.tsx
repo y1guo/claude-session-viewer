@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { between, centered, fit, hold, limitZoom, zoomAt, type Box, type Camera } from "./camera.js";
 import { calm } from "./route.js";
+import { Icon } from "./ui.js";
 
 export const EDGE = 28;
 /** The width of the time marks at the left, which the map begins beside. */
@@ -95,7 +96,6 @@ export function useCanvas(size: { w: number; h: number }, first: () => Camera | 
       room,
       stop,
       set,
-      paint,
       wholeCamera: (): Camera => {
         // All of it if that can be read, or else its newest part over the full width, with names.
         const all = whole();
@@ -226,7 +226,7 @@ export function useCanvas(size: { w: number; h: number }, first: () => Camera | 
       hands.current.delete(e.pointerId);
       if (!hands.current.size) delete el.dataset.drag;
     };
-    const click = (e: globalThis.MouseEvent): void => {
+    const click = (e: MouseEvent): void => {
       if (!slid.current.far || (e.target as Element).closest("[data-tool]") || !e.detail) return;
       e.preventDefault();
       e.stopPropagation();
@@ -272,8 +272,6 @@ export function useCanvas(size: { w: number; h: number }, first: () => Camera | 
 
   return canvas.api;
 }
-
-const Icon = ({ children }: { children: ReactNode }): JSX.Element => <svg viewBox="0 0 18 18" aria-hidden="true">{children}</svg>;
 
 /** The controls at the lower edge. `chosen` centers what is selected, and is null when nothing is. */
 export function CanvasBar({ canvas, chosen }: { canvas: Canvas; chosen: (() => void) | null }): JSX.Element {
@@ -343,6 +341,3 @@ export function MiniMap({ canvas, size, children }: { canvas: Canvas; size: { w:
 
 /** Whether a key is meant for the map, and not for a field, a dialog or the browser. */
 export const ownKey = (e: KeyboardEvent): boolean => !e.metaKey && !e.ctrlKey && !e.altKey && !e.defaultPrevented && !document.querySelector("dialog[open]") && !(e.target as Element).closest("input, textarea, select, [role=combobox], [role=listbox]");
-
-/** Whether a press on a link should be left to the browser, which opens a tab or a window. */
-export const forBrowser = (e: MouseEvent): boolean => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0;

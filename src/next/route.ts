@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
+import { query, type Params } from "../web/url.js";
 
 const BASE = "/next";
 export type View = "now" | "sessions" | "session" | "map" | "spend" | "setup" | "settings" | "guide";
@@ -17,9 +18,9 @@ window.addEventListener("popstate", notify);
 const read = (): string => location.pathname + location.search;
 
 export function parseRoute(url: string): Route {
-  const [path = "", query = ""] = url.split("?");
+  const [path = "", search = ""] = url.split("?");
   const [view = "", id = "", tab = ""] = path.slice(BASE.length + 1).split("/");
-  const params = new URLSearchParams(query);
+  const params = new URLSearchParams(search);
   if (view === "session" && id) return { view, id: decodeURIComponent(id), records: tab === "records", params };
   const known = (["sessions", "map", "spend", "setup", "settings", "guide"] as const).find((v) => v === view);
   return { view: known ?? "now", id: null, records: false, params };
@@ -40,14 +41,7 @@ export function animate(change: () => void): void {
   else document.startViewTransition(() => flushSync(change)).ready.catch(() => undefined);
 }
 
-type Params = Record<string, string | number | null | undefined>;
-const search = (params: Params): string => {
-  const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined && v !== "") p.set(k, String(v));
-  const s = p.toString();
-  return s ? `?${s}` : "";
-};
-export const urlOf = (path: string, params: Params = {}): string => `${BASE}/${path}${search(params)}`;
+export const urlOf = (path: string, params: Params = {}): string => `${BASE}/${path}${query(params)}`;
 export const sessionUrl = (id: string, params: Params = {}, tab = ""): string => urlOf(`session/${encodeURIComponent(id)}${tab}`, params);
 
 /** Open another page. */
@@ -63,7 +57,7 @@ export function go(url: string): void {
 /** Change what the address says about the page that is already open. */
 export function setParams(params: Params): void {
   const p = Object.fromEntries(new URLSearchParams(location.search));
-  history.replaceState(null, "", location.pathname + search({ ...p, ...params }));
+  history.replaceState(null, "", location.pathname + query({ ...p, ...params }));
   notify();
 }
 

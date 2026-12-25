@@ -1,7 +1,7 @@
 import type { CauseKey, CauseSplit, LayerKey, RebuildCause, SetupItem } from "../shared/deep.js";
 import type { SessionRow } from "../shared/types.js";
 
-export { clock, plural, relative, tokens, usd } from "../web/format.js";
+export { absolute as dayTime, clock, plural, relative, tokens, usd } from "../web/format.js";
 
 export const sum = (a: readonly number[]): number => a.reduce((x, y) => x + y, 0);
 export const exact = (n: number): string => Math.round(n).toLocaleString();
@@ -29,8 +29,6 @@ export const wordsOf = (text: string): string[] => text.toLowerCase().split(/\s+
 export const hasWords = (text: string, words: string[]): boolean => words.every((w) => text.toLowerCase().includes(w));
 
 export const dayName = (ts: number): string => new Date(ts).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
-/** A day and a time without seconds. */
-export const dayTime = (ts: number): string => new Date(ts).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 export const moment = (ts: number): string => new Date(ts).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 /** "claude-opus-4-8-20260101" as "Opus 4.8". */
@@ -68,6 +66,8 @@ export const plainSplit = ([carry, fresh, out, redo]: CauseSplit): CauseSplit =>
 
 /** "mcp__maps__find" as "maps: find". */
 export const toolName = (name: string): string => name.replace(/^mcp__(.+?)__/, "$1: ");
+
+export const agentName = (a: { description: string | null; agentType: string | null }): string => a.description ?? a.agentType ?? "Agent";
 
 /** Part of Claude Code itself; nobody can take these out. */
 export const isBuiltIn = (i: SetupItem): boolean => i.layer === "sys" || i.id === "tools:";

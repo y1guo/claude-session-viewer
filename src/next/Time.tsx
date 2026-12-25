@@ -1,12 +1,12 @@
 import { memo, useEffect, useRef } from "react";
 import type { Canvas } from "./Canvas.js";
+import { clock, dayName } from "./format.js";
 import type { Plan } from "./layout.js";
 
-const clock = (t: number): string => new Date(t).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 const short = (t: number): string => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 function dayWord(t: number): string {
   const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86_400_000);
-  return days === 0 ? "Today" : days === 1 ? "Yesterday" : new Date(t).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  return days === 0 ? "Today" : days === 1 ? "Yesterday" : dayName(t);
 }
 
 /** Marks along the left edge: one for each row, thinned out when they come too close. The day in sight stays at the top. */
@@ -47,7 +47,7 @@ export const Marks = memo(function Marks({ canvas, plan, since }: { canvas: Canv
   return (
     <div className="marks" ref={box} aria-hidden="true">
       <div className="mark stuck"><b /><span /></div>
-      {plan.rows.map((r, i) => <div key={i} className={r.day ? "mark day" : "mark"}>{r.day && <b>{dayWord(r.began)}</b>}<span>{clock(r.began)}</span>{r.day && r.began < since && <span>{`active ${short(r.last)}`}</span>}</div>)}
+      {plan.rows.map((r, i) => <div key={i} className="mark">{r.day && <b>{dayWord(r.began)}</b>}<span>{clock(r.began)}</span>{r.day && r.began < since && <span>{`active ${short(r.last)}`}</span>}</div>)}
     </div>
   );
 });

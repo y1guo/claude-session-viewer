@@ -4,7 +4,7 @@ import type { SessionRow } from "../../shared/types.js";
 import { Choice } from "../Choice.js";
 import { useApi, useApp, type Source } from "../data.js";
 import { TERMS } from "../glossary.js";
-import { clock, dayName, exact, hasWords, plural, relative, tokens, usd, wordsOf } from "../format.js";
+import { clock, dayName, exact, hasWords, plural, relative, sum, tokens, usd, wordsOf } from "../format.js";
 import { useWidth } from "../Landscape.js";
 import { metricFigures, MetricHeads, Metrics, useColumns } from "../Metrics.js";
 import { useKept } from "../route.js";
@@ -54,7 +54,7 @@ export function Sessions(): JSX.Element {
       .map((s) => ({ s, by: sort === "recent" ? (s.lastActivityAt ?? 0) : sort === "peak" ? s.peakContext : columns.find((c) => c.key === sort)!.value(s, metrics.data?.[s.sessionId]) }))
       .sort((a, b) => b.by - a.by || (b.s.lastActivityAt ?? 0) - (a.s.lastActivityAt ?? 0))
       .map(({ s }) => s);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `columns` changes with these two only
+    // `columns` changes with these two only
   }, [sessions, query, group, sort, slot, metrics.data, plain, showCost]);
   const first = Math.min(...sessions.map((s) => s.startedAt ?? Infinity));
   const since = Number.isFinite(first) ? new Date(first).toLocaleDateString(undefined, { month: "long", day: "numeric" }) : "";
@@ -180,7 +180,6 @@ function Ridges({ days, chosen, onChoose }: { days: DaysResponse; chosen: Window
       return `${d}L${width} ${floor}`;
     });
     return { shapes, lift };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [list, width, left]);
 
   const base = (row: number): number => lift + row * GAP;
@@ -201,7 +200,7 @@ function Ridges({ days, chosen, onChoose }: { days: DaysResponse; chosen: Window
   const h = hover && list[hover.row];
   // One hour around the pointer: a quarter is too thin a slice to aim at.
   const start = hover ? Math.max(0, Math.min(92, hover.slot - 1)) : 0;
-  const inHour = (a: number[]): number => a.slice(start, start + 4).reduce((p, v) => p + v, 0);
+  const inHour = (a: number[]): number => sum(a.slice(start, start + 4));
 
   return (
     <div
@@ -226,7 +225,7 @@ function Ridges({ days, chosen, onChoose }: { days: DaysResponse; chosen: Window
           </g>
         ))}
         {h && <line className="ghost" x1={x(start)} x2={x(start + 4)} y1={base(hover.row) + 1.5} y2={base(hover.row) + 1.5} />}
-        {[0, 6, 12, 18, 24].map((t) => <text key={t} className="hour" x={x(t * 4)} y={height - 3} textAnchor={t === 0 ? "start" : t === 24 ? "end" : "middle"}>{`${String(t).padStart(2, "0")}:00`}</text>)}
+        {[0, 6, 12, 18, 24].map((t) => <text key={t} x={x(t * 4)} y={height - 3} textAnchor={t === 0 ? "start" : t === 24 ? "end" : "middle"}>{`${String(t).padStart(2, "0")}:00`}</text>)}
       </svg>
       {h && (
         <div className="tip" role="status" style={{ left: Math.max(0, Math.min(width - 236, x(hover.slot) + 14)), top: Math.max(0, base(hover.row) - 84) }}>

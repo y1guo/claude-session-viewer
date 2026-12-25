@@ -1,4 +1,4 @@
-import { useMemo, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useMemo, type CSSProperties, type MouseEvent, type ReactNode, type SVGProps } from "react";
 import type { CauseSplit, Lane, LayerKey, Scale } from "../shared/deep.js";
 import { CAUSES } from "../shared/deep.js";
 import type { SessionRow } from "../shared/types.js";
@@ -83,12 +83,17 @@ export function Problem({ text, retry }: { text: string; retry?: () => void }): 
 export const Loading = ({ what }: { what: string }): JSX.Element => <p className="loading" role="status">{`Loading ${what}…`}</p>;
 export const Empty = ({ children }: { children: ReactNode }): JSX.Element => <p className="empty">{children}</p>;
 
+export const Icon = ({ children, ...rest }: SVGProps<SVGSVGElement>): JSX.Element => <svg viewBox="0 0 18 18" aria-hidden="true" {...rest}>{children}</svg>;
+
+/** Whether a press on a link should be left to the browser, which opens a tab or a window. */
+export const forBrowser = (e: MouseEvent): boolean => e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0;
+
 /** Link props that open a page without a reload, and still work for "open in a new tab". */
 export function linkTo(url: string, before?: (e: MouseEvent<HTMLAnchorElement>) => void): { href: string; onClick: (e: MouseEvent<HTMLAnchorElement>) => void } {
   return {
     href: url,
     onClick: (e) => {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+      if (forBrowser(e)) return;
       e.preventDefault();
       before?.(e);
       go(url);
@@ -123,19 +128,19 @@ export const scaleLine = ({ full, from }: Scale): string => `${from === "largest
 const W = 600;
 const H = 46;
 type Point = readonly [x0: number, x1: number, context: number, results: number, own: number];
+/** Drawn from the back: everything, then without results, then setup alone. */
 const BANDS = [
-  { fill: "var(--tools)", top: (p: Point) => p[2] - p[3] - p[4] },
-  { fill: "var(--claude)", top: (p: Point) => p[2] - p[3] },
-  { fill: "var(--res)", top: (p: Point) => p[2] },
+  { fill: paint("res"), top: (p: Point) => p[2] },
+  { fill: paint("claude"), top: (p: Point) => p[2] - p[3] },
+  { fill: paint("tools"), top: (p: Point) => p[2] - p[3] - p[4] },
 ];
-/** Three bands drawn from the back: everything, then without results, then setup alone. */
 function Bands({ points, full, tall }: { points: Point[]; full: number; tall: number }): JSX.Element {
   const max = full * tall;
-  const paths = useMemo(() => BANDS.map((b) => points.map((p) => `M${p[0].toFixed(1)} ${H}V${(H - (Math.max(0, b.top(p)) / max) * H).toFixed(1)}H${p[1].toFixed(1)}V${H}z`).join("")).reverse(), [points, max]);
+  const paths = useMemo(() => BANDS.map((b) => points.map((p) => `M${p[0].toFixed(1)} ${H}V${(H - (Math.max(0, b.top(p)) / max) * H).toFixed(1)}H${p[1].toFixed(1)}V${H}z`).join("")), [points, max]);
   return (
     <svg className="shape" data-morph="land" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true" style={{ "--tall": tall } as CSSProperties}>
       <path className="ground" d={`M0 ${H}H${W}`} />
-      {paths.map((d, i) => <path key={i} d={d} fill={BANDS[2 - i]!.fill} />)}
+      {paths.map((d, i) => <path key={i} d={d} fill={BANDS[i]!.fill} />)}
       {tall > 1 && <path className="normal" d={`M0 ${H - H / tall}H${W}`} />}
     </svg>
   );

@@ -102,7 +102,6 @@ function Lines({ data, fresh, asked }: { data: LinesResponse; fresh: boolean; as
     show(at, asked !== null);
     // Until the filters are the ones in the address and the server has answered, the rows can still change.
     if (fresh && settled) own.current = asked;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [asked, fresh, settled, rows]);
   const choose = (n: number): void => {
     own.current = n + 1;
