@@ -48,6 +48,9 @@ and the built UI, and only `install.sh` rebuilds the UI:
 git pull && ./launchd/install.sh
 ```
 
+If the installer says that your Node is too old, the version in `.nvmrc` has changed: run
+`nvm install` in the repo first, then the installer again.
+
 To restart without rebuilding (for example after editing your config — though config is
 re-read automatically, so this is rarely needed):
 
@@ -74,7 +77,8 @@ before starting the other.
 
 Logs go to `~/Library/Logs/claude-session-viewer/`. They only carry lifecycle lines
 (index timings, enrichment counts, skipped files) so they stay small; there's an optional
-`newsyslog` snippet in `launchd/` if you want a hard cap anyway.
+`newsyslog` rule in `launchd/` if you want a hard cap anyway; `install.sh` prints the command
+that installs it.
 
 ## What it shows
 
@@ -258,8 +262,8 @@ cached per id.
 ## Status
 
 Working: the indexer and Sessions list, live status, the Map, the Timeline, Insights with
-cost estimation, and the optional enrichers. A separate `/live` dashboard is still open; see
-`docs/design.md` §8.
+cost estimation, the optional enrichers, and the new version at `/next`. Nothing in the plan
+(`docs/design.md` §8) is open.
 
 ## Docs
 
