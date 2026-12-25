@@ -112,7 +112,7 @@ describe("enrichTitles", () => {
     expect(said.mock.calls).toEqual([['enricher "echo": no title for 2 of 2 sessions; the first: /bin/sh ended with code 4: not logged in']]);
     expect(due("s1")).toBeLessThanOrEqual(HOUR);
     const on = cfgWith(echoEnricher());
-    expect(failingLookups(db, on)).toMatchObject([{ name: "echo", sessions: 2, problem: "/bin/sh ended with code 4: not logged in" }]);
+    expect(failingLookups(db, on)).toMatchObject([{ name: "echo", problem: "/bin/sh ended with code 4: not logged in" }]);
     expect(failingLookups(db, defaultConfig)).toEqual([]);
 
     db.prepare("UPDATE session SET enrich_attempted_at = enrich_attempted_at - ?").run(HOUR + 1000);

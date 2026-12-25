@@ -325,7 +325,8 @@ Rules the implementation must hold to:
 | `GET /api/sessions/:id` | one session + its agent tree + model / effort / calls / cost per agent + per-request series + API errors |
 | `GET /api/timeline?from&to&group` | bars for the Gantt (sessions + nested agents) |
 | `GET /api/stats?from&to&bucket=hour\|day\|week\|month&group` | bucketed aggregates |
-| `GET /api/lineage?from&group` | sessions joined by a recorded link, plus a count of those without one (§12) |
+| `GET /api/lineage?from&group&unlinked` | sessions joined by a recorded link, plus a count of those without one, or with `unlinked` those too (§12) |
+| `GET /api/lookups` | the enrichers whose command itself seems to be failing (§4.4) |
 | `GET /api/config` | what the pages need of the config, and the list of groups |
 | `GET /api/status` | index size and the last pass, for checking by hand; the UI does not use it |
 | `GET /api/live` | current `sessions/*.json` ∩ live pids, also only for checking by hand |
@@ -667,7 +668,7 @@ folder are normal here, so a guess would often be wrong and look just like a fac
 - Sessions started through the Agent SDK mostly record neither link. On Yi's machine that
   is about 300 of 366.
 - `GET /api/lineage` returns the linked sessions in range together with their ancestors, and
-  how many sessions had no link.
+  how many sessions had no link. With `unlinked` it returns those as well.
 
 ---
 

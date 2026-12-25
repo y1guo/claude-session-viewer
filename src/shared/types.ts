@@ -152,7 +152,6 @@ export interface LineageResponse {
 /** An enricher whose command itself seems to be failing, as after a logout. */
 export interface FailingLookup {
   name: string;
-  sessions: number;
   problem: string;
   at: number;
 }

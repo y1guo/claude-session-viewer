@@ -2,7 +2,7 @@ import { useState } from "react";
 import { REFRESH_EVERY } from "../../web/api.js";
 import type { FailingLookup } from "../../shared/types.js";
 import { useApi, useApp } from "../data.js";
-import { plural, relative } from "../format.js";
+import { relative } from "../format.js";
 import { INTERPRETATIONS } from "../glossary.js";
 import { animate, urlOf } from "../route.js";
 import { Looks } from "../looks.js";
@@ -40,7 +40,7 @@ function Lookups(): JSX.Element {
         <div key={l.name} className="problem" role="status">
           <div>
             <p><b>{`Titles from ${l.name} can’t be looked up`}</b></p>
-            <p>{`${plural(l.sessions, "session")} had no title from it when it was last tried, ${relative(l.at)}. The first problem: ${l.problem}`}</p>
+            <p>{`Last tried ${relative(l.at)}: ${l.problem}`}</p>
             <p className="mute small">You may have to log in to it again. The viewer tries again about every hour.</p>
           </div>
         </div>

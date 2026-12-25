@@ -200,9 +200,9 @@ export async function enrichTitles(db: DB, cfg: Config): Promise<number> {
   for (const enricher of new Set(failed.map((f) => f.item.enricher))) {
     const mine = failed.filter((f) => f.item.enricher === enricher);
     const works = working.has(enricher) || (await stillWorks(db, enricher));
+    if (works) delete failing[enricher.name];
+    else failing[enricher.name] = { name: enricher.name, problem: mine[0]!.problem, at: Date.now() };
     // A time in the past, so that a broken command is tried again sooner than a single id.
-    if (!works) failing[enricher.name] = { name: enricher.name, sessions: mine.length, problem: mine[0]!.problem, at: Date.now() };
-    else delete failing[enricher.name];
     const at = works ? Date.now() : Date.now() - RETRY_AFTER_MS + RETRY_BROKEN_MS;
     for (const { item } of mine) update.run(null, item.key, at, item.sessionId);
     const tried = candidates.filter((c) => c.enricher === enricher).length;
