@@ -269,4 +269,4 @@ cost estimation, the optional enrichers, and the new version at `/next`. Nothing
 
 - [`docs/design.md`](docs/design.md) — design, measured facts about the on-disk format,
   and the reasoning behind each metric definition.
-- [`docs/HANDOFF.md`](docs/HANDOFF.md) — findings, traps, and verification fixtures.
+- [`docs/HANDOFF.md`](docs/HANDOFF.md) — decisions, findings about the data, and traps.

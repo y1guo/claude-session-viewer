@@ -1,61 +1,32 @@
 # Handoff — claude-session-viewer
 
-Written 2026-09-01 by Claude Opus 5, at the end of the investigation/design pass, from
-`~/GitHub/y1guo/coding-agent-configs`. This note exists so the next agent does not
-re-derive what has already been verified.
+What the next agent should know before changing anything: decisions that are settled, facts
+about the data that were measured, and traps that already bit. `design.md` is the design.
 
 ## Current phase: the plan is built
 
-The indexer, the Sessions, Map, Timeline and Insights views, live polling with SSE, the
-optional enricher and the desktop app's titles are running. The plan in `design.md` §8 has
-nothing open.
+One server and two interfaces. The classic one at `/` (`src/web`: Sessions, Map, Timeline,
+Insights) answers from `index.db`. The newer one at `/next` (`src/next`) adds an index of its own,
+`deep.db`, and is where new work goes (`design.md` §13). `/` stays until Yi decides otherwise.
 
-`/next` is a second, newer interface on the same server with its own index; see `design.md`
-§13. The current one stays at `/` until Yi decides otherwise.
+`src/next` imports `api.ts`, `format.ts`, `versions.ts` and `originOf` from `src/web`, so a
+change there reaches both.
 
-A six-lane self-check ran against the M1 diff and its findings were applied — including
-three metric bugs that reproduce (accumulators not reset on rewrite, start/last-activity
-derived only from assistant records, and a hardcoded context limit in the table).
-
-**Before changing the indexer or any metric, read `design.md` §5 and §4.1.** Several
-sections there are marked *(as built)* because measurement contradicted the original
-plan; those are the truth, not the surrounding prose.
+**Before changing the indexer or any metric, read `design.md` §5 and §4.1.** Do not invent
+metric definitions of your own: this class of tool lies to you if the definitions drift.
 
 ## What is decided
 
-- **New repo**, this one. Rationale in `design.md` §2. Not up for re-litigation.
-- **Stack**: TypeScript end to end — Node + Hono backend, SQLite (`better-sqlite3`),
-  Vite + React frontend, hand-rolled SVG charts, polling instead of a file watcher (see the
-  traps below). `design.md` §3 has the original reasoning.
-- **Architecture**: one process; indexer → SQLite → Hono API → React SPA served from the
-  same origin; SSE to signal index changes (the page waits for the reader, `design.md` §6.1). `design.md` §4.
-- **Metric definitions are pinned** in `design.md` §5. Do not invent your own — the
-  whole point of that section is that this class of tool lies to you if the definitions
-  drift.
-- **v1 non-goals**: transcript reading/search, any write or delete action, multi-machine
-  aggregation, auth. `design.md` §6.5. Cost estimates were added later, at list prices.
-
-## Scoping answers (2026-09-01)
-
-1. **New repo** — yes, this one.
-2. **`multica` sessions are FIRST-CLASS.** Yi uses Multica as a proxy for using Claude
-   Code; those 1,891 workdirs are real usage he needs to monitor. Not noise, not hidden,
-   not excluded. The full 6,106-file corpus is in scope. **This is the load-bearing
-   answer** — see "The multica problem" below, and `design.md` §1.6.
-3. **Dollar cost** — out of scope for v1.
-4. **Live sessions** — pinned first in the list, and **Now** in `/next`. The separate `/live`
-   dashboard was dropped on 2026-12-25.
-5. **Retention** — **mirror the filesystem.** Prune index rows when a JSONL disappears.
-
-6. **Multica issue titles** — an **optional enricher** (`design.md` §4.4), never a
-   requirement. Yi can install the `multica` CLI, but the tool must behave identically
-   for someone who has never heard of Multica. Disabled by default, fails silently,
-   cached. Scheduled as M6.
-7. **This ships to other people.** Yi intends others to use it. That makes portability a
-   standing constraint, not a feature — see below.
-
-Deferred to after M1: default collapse density for very large groups. Needs a working
-table to judge.
+- **Stack**: TypeScript end to end. Node + Hono, SQLite (`better-sqlite3`), Vite + React,
+  hand-rolled lists and SVG charts, polling instead of a file watcher (`design.md` §3).
+- **`multica` sessions are first-class.** Yi uses Multica as a proxy for using Claude Code,
+  so they are real usage: not hidden, not excluded. See "The multica problem" below.
+- **Retention mirrors the filesystem.** Index rows go when their JSONL does.
+- **Cost** is an estimate at list prices, and the pages say so.
+- **Dropped**: a separate `/live` page, a typed search language, and a text index
+  (`design.md` §6.2, §10).
+- **Non-goals**: any write or delete action, several machines, auth (`design.md` §6.5).
+- **This ships to other people**, which makes portability a standing constraint:
 
 ## ⚠️ Portability is a hard constraint
 
@@ -68,8 +39,7 @@ not require it."* Consequences, all of which are easy to violate by accident:
   a conditional. Everything workflow-specific is expressed as config: boilerplate
   patterns, extraction regexes, group rules, enrichers.
 - **Zero-config must be usable.** Someone who installs this and runs it with no config
-  file gets sensible group labels (auto-derived from the nearest `.git` root — see
-  `design.md` §4.3) and a sensible title for every session (every ladder rung but 4 in
+  file gets sensible group labels (derived from the path, see `design.md` §4.3) and a sensible title for every session (every ladder rung but 4 in
   §5 need no config).
 - **Optional tools stay optional.** A missing binary, a timeout, or a non-zero exit is a
   skipped enrichment, never an error, never a blocked index, never a failed page load.
@@ -97,9 +67,8 @@ identifier is missing. Measured, not guessed:
   or `yig-<num>-<hex>`. **One session per task dir** (299/300), so task ↔ session is 1:1.
 - Recoverable identity: `Your assigned issue ID is: <uuid>` in the bootstrap prompt
   (46/200 sessions), and `pr-link` records giving `{prRepository}#{prNumber}` (7/300).
-- **The `multica` CLI is not currently on this machine's PATH.** Yi can install it, but
-  it is a nice-to-have that improves multica titles — never a dependency. Without it,
-  label with the extracted issue UUID.
+- The `multica` CLI resolves that UUID to an issue title through an optional enricher
+  (`design.md` §4.4). It is never a dependency: without it the ladder goes on to the next rung.
 
 The title ladder that falls out of this is pinned in `design.md` §5.
 
@@ -132,60 +101,19 @@ All measured against this machine's `~/.claude` on 2026-09-01. Full detail in
   store `bytes_parsed` per file and seek to it. No file was observed containing more
   than one `sessionId`.
 
-Measured 2026-09-15 for the search spec (`design.md` §10.1, reproduce with
-`tsx scripts/measure-search-corpus.mts --fts`):
+Measured 2026-09-15 (`design.md` §10.1 and §11):
 
-- **Searchable prose is tiny**: user prompts 8.6 MB + assistant text 24.0 MB = 32.5 MB,
-  against 438 MB of tool results in a 1.9 GB corpus. An FTS5 index over the prose is
-  60 MB and builds in 6 s, so content search is affordable; indexing tool results is not
-  worth 7× the size.
-- **Thinking text is stripped on disk.** 70,643 thinking blocks, every one an empty
-  string with only a `signature`. Nothing can search Claude's reasoning.
-- **A common word matches 99% of sessions** (`review` → 2,700 of 2,728). Content search
-  is a ranking problem, not a filter problem.
-- **Raw user input is not a valid FTS5 query.** `YIG-2363`, `100%`, `c++`, `foo:bar` and
-  `(broken` all throw. Quote every term before it reaches MATCH.
-- **89% of tool calls are Bash**, so file-path facets are thin (3,784 distinct
-  session/file pairs from Read/Edit/Write). The Bash command string is the real record
-  of what a session did.
-- **Context intake is Bash output** (`tsx scripts/measure-context-intake.mts`): of
-  417.9 MB of tool results, **Bash is 83.9%** (123,948 calls) and `Read` 12.9% from only
-  6,403 calls — including one 570 KB result, ~140k tokens in a single tool call. Top 1%
-  of sessions hold 20% of all intake; the median session takes in 29 KB. Attribution by
-  tool is the answer to "why did this session burn tokens", and nothing in the UI shows
-  it yet (`design.md` §11).
-- **The detail panel shows no message content at all.** Metrics, context plot, agents,
-  errors — but you cannot read a session, and the context plot shows when context grew
-  without ever showing what grew it. This blocks both of the jobs the tool is used for.
+- **Thinking text is stripped on disk**: 70,643 thinking blocks, every one an empty string
+  with only a `signature`. Nothing can search Claude's reasoning.
+- **A common word matches 99% of sessions** (`review` → 2,700 of 2,728).
+- **89% of tool calls are Bash**, and Bash output is 84% of what Claude reads back. The command
+  string is the real record of what a session did.
 
 ## Environment
 
-- macOS (darwin 25.6), Node 26 (`.nvmrc`), `tsx` installed globally, `uv`
-  available. **No `bun`.**
+- macOS, Node 26 (`.nvmrc`), `tsx` installed globally, `uv` available. **No `bun`.**
+- `better-sqlite3` 13 crashes on Node 20, so put Node 26 first on `PATH` when nvm's default is older.
 - `tsx` uses a CJS transform by default — top-level `await` needs a `.mts` extension.
-- Yi's global conventions live in `~/.claude/CLAUDE.md`. The ones that bite here:
-  one-line commit messages with no footers, small focused commits, and run the
-  `self-check-changes` skill before every commit and before handing work back.
-
-## Verification fixtures for M1
-
-Machine-specific paths, but they are the cheapest correctness tests available. Re-measure
-if the sessions have since been cleaned up.
-
-The API call counts were measured before `<synthetic>` records were excluded from calls
-(design §5). If a fixture holds any, its expected count drops by that many. The same goes
-for the user turns fixture and automatic messages.
-
-| Check | Fixture | Expected |
-|---|---|---|
-| Dedupe | `~/.claude/projects/-Users-yiguo-GitHub-y1guo-coding-agent-configs/62acdc2a-e638-43ae-858e-cdc2692eecfd.jsonl` | 37 assistant lines → **21** API calls |
-| Peak context | same file | **65,053** tokens (`input + cache_read + cache_creation`, max over deduped calls) |
-| Subagent discovery | same session's `62acdc2a-…/subagents/` | **3** agents, all `general-purpose`, `spawnDepth: 1` |
-| Rollup | same session | own totals ≠ with-subagents totals |
-| **SDK turns** | `…-yiguo-702778b63f51-yig-1965-cbcebe39c7f9-workdir/25cc5c99-18c2-4a94-a962-2b4c88a0636b.jsonl` | **3** user turns (not 0 — `promptSource: "sdk"`) |
-| SDK dedupe | same file | 197 assistant lines → **125** API calls |
-| SDK peak context | same file | **176,658** tokens |
-| Issue extraction | same file | issue `01a05f07-54b7-75dd-84d3-018f8eea47e9` |
 
 ## Traps that already bit, and are now guarded by tests
 
