@@ -8,7 +8,7 @@ import { costOf } from "./pricing.js";
 export type DB = Database.Database;
 
 /** Bumping this drops and rebuilds the index — a full rebuild costs ~15s, so migrations aren't worth writing. */
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 const SCHEMA = `
 CREATE TABLE file (
@@ -81,6 +81,7 @@ CREATE TABLE session (
   entrypoint       TEXT,
   ai_title         TEXT,
   custom_title     TEXT,
+  claude_name      TEXT, -- names.ts
   desktop_title    TEXT,
   first_prompt     TEXT,
   intro_prompt     TEXT,
@@ -168,18 +169,20 @@ export function openDb(path: string): DB {
   return db;
 }
 
+const APP_TITLES = ["claude_name", "desktop_title"];
+
 /**
- * Enriched and desktop titles do not come from the transcripts, so a rebuild must not discard
- * them: the service may be slow and the app's file gone. They wait in their own tables until
- * the index has its sessions back.
+ * These titles do not come from the transcripts, so a rebuild must not discard them: the
+ * service may be slow, the app's file gone and the session closed. They wait in their own
+ * tables until the index has its sessions back.
  */
 function carryTitles(db: DB): void {
   const columns = (db.pragma("table_info(session)") as { name: string }[]).map((c) => c.name);
-  if (columns.includes("desktop_title")) {
+  for (const column of APP_TITLES.filter((c) => columns.includes(c))) {
     db.exec(`
-      CREATE TABLE IF NOT EXISTS carried_desktop_title (session_id TEXT PRIMARY KEY, title TEXT);
-      INSERT OR REPLACE INTO carried_desktop_title
-        SELECT session_id, desktop_title FROM session WHERE desktop_title IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS carried_${column} (session_id TEXT PRIMARY KEY, title TEXT);
+      INSERT OR REPLACE INTO carried_${column}
+        SELECT session_id, ${column} FROM session WHERE ${column} IS NOT NULL;
     `);
   }
   if (!["enriched_title", "enrich_key", "enrich_attempted_at"].every((c) => columns.includes(c))) return;
@@ -200,11 +203,11 @@ export function restoreTitles(db: DB): void {
       DROP TABLE carried_enrichment;
     `);
   }
-  if (waiting("carried_desktop_title")) {
+  for (const column of APP_TITLES.filter((c) => waiting(`carried_${c}`))) {
     db.exec(`
-      UPDATE session SET desktop_title = c.title
-        FROM carried_desktop_title c WHERE c.session_id = session.session_id AND session.desktop_title IS NULL;
-      DROP TABLE carried_desktop_title;
+      UPDATE session SET ${column} = c.title
+        FROM carried_${column} c WHERE c.session_id = session.session_id AND session.${column} IS NULL;
+      DROP TABLE carried_${column};
     `);
   }
 }

@@ -155,6 +155,8 @@ function applyTargets(
       git_branch = COALESCE(?, git_branch),
       cc_version = COALESCE(?, cc_version),
       entrypoint = COALESCE(?, entrypoint),
+      -- A saved name that only repeated the old generated title goes with it.
+      claude_name = CASE WHEN ? IS NOT NULL AND claude_name = ai_title THEN NULL ELSE claude_name END,
       ai_title = COALESCE(?, ai_title),
       custom_title = COALESCE(?, custom_title),
       first_prompt = COALESCE(first_prompt, ?),
@@ -220,7 +222,7 @@ function applyTargets(
       const newTurns = delta.turnIds.filter((id) => id === null || insertTurn.run(sessionId, id).changes > 0).length;
       updateSession.run(
         t.path, delta.cwd, delta.gitBranch, delta.ccVersion, delta.entrypoint,
-        delta.aiTitle, delta.customTitle, delta.firstPrompt, delta.introPrompt,
+        delta.aiTitle, delta.aiTitle, delta.customTitle, delta.firstPrompt, delta.introPrompt,
         delta.parentSessionId, delta.coordinatorId, delta.project?.id ?? null, delta.project?.name ?? null,
         delta.prLink?.repository ?? null, delta.prLink?.number ?? null,
         newTurns, delta.activeSecondsDelta,

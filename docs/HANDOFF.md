@@ -69,7 +69,7 @@ not require it."* Consequences, all of which are easy to violate by accident:
   patterns, extraction regexes, group rules, enrichers.
 - **Zero-config must be usable.** Someone who installs this and runs it with no config
   file gets sensible group labels (auto-derived from the nearest `.git` root — see
-  `design.md` §4.3) and a sensible title for every session (every ladder rung but 3 in
+  `design.md` §4.3) and a sensible title for every session (every ladder rung but 4 in
   §5 need no config).
 - **Optional tools stay optional.** A missing binary, a timeout, or a non-zero exit is a
   skipped enrichment, never an error, never a blocked index, never a failed page load.
@@ -206,7 +206,8 @@ indexer, run `npm test` — these are the cases that matter:
   dies). Polling replaced it. Don't reintroduce a recursive watcher.
 - **The context limit is per session, from config.** Hardcoding 200k in the UI made every
   percentage wrong for anyone running a long-context model.
-- **Enriched and desktop titles must survive a schema rebuild.** They do not come from the
+- **Titles from outside the transcripts must survive a schema rebuild.** Enriched and desktop
+  titles and the names from `claude agents --json` do not come from the
   transcripts, so `db.ts` carries them over (`carryTitles` / `restoreTitles`).
 - **`procStart` has no time zone.** Claude Code moved from local time to UTC, and an exact
   string match then reported every open session as closed.
@@ -218,5 +219,5 @@ indexer, run `npm test` — these are the cases that matter:
   or the Claude desktop app's folder.
 - **Bind `127.0.0.1` only.** There is no auth, so listening on `0.0.0.0` would expose
   your prompt text to the network.
-- **No outbound network calls, no telemetry.** Session titles come from local files,
-  often your own prompts; this tool is local-only by design.
+- **No outbound network calls, no telemetry.** Session titles come from local files
+  and the local `claude` command, often your own prompts; this tool is local-only by design.

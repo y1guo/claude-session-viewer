@@ -32,6 +32,7 @@ interface SessionRecord {
   entrypoint: string | null;
   ai_title: string | null;
   custom_title: string | null;
+  claude_name: string | null;
   desktop_title: string | null;
   first_prompt: string | null;
   intro_prompt: string | null;
@@ -184,6 +185,7 @@ function titled(r: SessionRecord, ctx: RowContext): string {
   return titleFor(
     {
       customTitle: r.custom_title,
+      claudeName: r.claude_name,
       desktopTitle: r.desktop_title,
       aiTitle: r.ai_title,
       enrichedTitle: r.enriched_title,
@@ -397,7 +399,7 @@ export function createRoutes(db: DB): Hono {
       // Every field the title ladder (title.ts) can surface, so what the search matches is
       // what the table shows. enriched_title especially: it outranks the prompt it was
       // derived from, which usually shares none of its words.
-      const cols = ["cwd", "project_group", "custom_title", "desktop_title", "enriched_title", "ai_title", "first_prompt", "intro_prompt", "project_name", "pr_repository", "session_id"];
+      const cols = ["cwd", "project_group", "custom_title", "claude_name", "desktop_title", "enriched_title", "ai_title", "first_prompt", "intro_prompt", "project_name", "pr_repository", "session_id"];
       where.push(`(${cols.map((c) => `COALESCE(${c},'') LIKE ? ESCAPE '\\'`).join(" OR ")})`);
       const like = `%${escapeLike(q)}%`;
       args.push(...cols.map(() => like));

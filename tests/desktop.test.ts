@@ -36,6 +36,18 @@ describe("syncDesktopTitles", () => {
     expect(title()).toBe("Fix Safari export");
   });
 
+  it("drops a saved name only when the app's title changes", () => {
+    const name = (): unknown => db.prepare("SELECT claude_name FROM session").pluck().get();
+    db.prepare("UPDATE session SET claude_name = 'Saved'").run();
+    writeFileSync(file("local_a.json"), JSON.stringify({ cliSessionId: "s1", title: "Saved" }));
+    syncDesktopTitles(db, root);
+    expect(name()).toBe("Saved");
+    writeFileSync(file("local_a.json"), JSON.stringify({ cliSessionId: "s1", title: "Renamed while closed" }));
+    utimesSync(file("local_a.json"), new Date(), new Date(Date.now() + 5000));
+    syncDesktopTitles(db, root);
+    expect(name()).toBeNull();
+  });
+
   it("titles a session that is indexed after its file was first read", () => {
     writeFileSync(file("local_b.json"), JSON.stringify({ cliSessionId: "s2", title: "Later" }));
     expect(syncDesktopTitles(db, root)).toBe(0);
