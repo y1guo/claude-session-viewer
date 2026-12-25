@@ -5,7 +5,7 @@ table, subagent hierarchy, live status, timeline, and token/context stats.
 
 ## Read these first
 
-- [`docs/HANDOFF.md`](docs/HANDOFF.md) — current phase, verified findings, fixtures.
+- [`docs/HANDOFF.md`](docs/HANDOFF.md) — decisions, verified findings, traps.
 - [`docs/design.md`](docs/design.md) — the design. §1 is measured facts about the
   on-disk format, §5 pins the metric definitions.
 
@@ -13,7 +13,7 @@ table, subagent hierarchy, live status, timeline, and token/context stats.
 
 One server, two interfaces. `/next` (`src/next`) is the newer one, where new work goes;
 `docs/design.md` §13 describes it and its own index. `/` (`src/web`) is the classic one and
-stays until Yi decides otherwise. §8 lists what is open.
+stays until Yi decides otherwise. §8 lists what was built.
 
 ## Merging
 
