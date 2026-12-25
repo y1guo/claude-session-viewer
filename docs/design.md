@@ -175,7 +175,7 @@ for symlinking. I'd still push back — but it is workable.
 
 | Layer | Choice | Why |
 |---|---|---|
-| Language | **TypeScript everywhere** | One set of types shared by indexer, API, and UI. Node 24.15 + global `tsx` already here. Node parses the whole corpus in 4.8 s — Python + `orjson` buys nothing. |
+| Language | **TypeScript everywhere** | One set of types shared by indexer, API, and UI. Runs on Node 26 (`.nvmrc`). Node parses the whole corpus in 4.8 s — Python + `orjson` buys nothing. |
 | Backend | **Hono** on Node | Tiny, typed, fine for a localhost read-only API. |
 | Store | **SQLite** (`better-sqlite3`) | Synchronous, no server, and it turns "stats over a date range grouped by week" into one `GROUP BY`. (`node:sqlite` is a zero-dependency alternative but still experimental; not worth the churn.) |
 | Frontend | **Vite + React + TS** | |
