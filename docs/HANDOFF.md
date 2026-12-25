@@ -9,8 +9,8 @@ One server and two interfaces. The classic one at `/` (`src/web`: Sessions, Map,
 Insights) answers from `index.db`. The newer one at `/next` (`src/next`) adds an index of its own,
 `deep.db`, and is where new work goes (`design.md` §13). `/` stays until Yi decides otherwise.
 
-`src/next` imports `api.ts`, `format.ts`, `versions.ts` and `originOf` from `src/web`, so a
-change there reaches both.
+`src/next` imports several modules of `src/web` (`api.ts`, `format.ts`, `tree.ts`, `ui.tsx`,
+`url.ts`, `versions.ts`), so a change there reaches both.
 
 **Before changing the indexer or any metric, read `design.md` §5 and §4.1.** Do not invent
 metric definitions of your own: this class of tool lies to you if the definitions drift.
@@ -126,7 +126,7 @@ indexer, run `npm test` — these are the cases that matter:
   reports 3.
 - **Start/last activity come from every record**, not just assistant ones. Deriving them
   from the `request` table alone drifted by up to 50 minutes on the real corpus.
-- **`last_activity_at` must stay NULL**, never 0, for a session with no assistant record —
+- **`last_activity_at` must stay NULL**, never 0, for a session with no dated record —
   0 passes `COALESCE(last_activity_at,0) >= from` and hides the session from every filter.
 - **One unreadable file must not fail the pass.** The whole sweep is a single transaction;
   an unguarded `ENOENT` rolls back everything already parsed.

@@ -25,7 +25,7 @@ const MAX_CONCURRENT = 4;
 const MAX_PER_PASS = 200;
 /** How long before a failed resolution is worth retrying. */
 const RETRY_AFTER_MS = 24 * 60 * 60 * 1000;
-/** The same when nothing could be resolved: the command itself is failing, for example until someone logs in again. */
+/** The same when the command itself is failing, for example until someone logs in again. */
 const RETRY_BROKEN_MS = 60 * 60 * 1000;
 /**
  * A captured id goes into a command line as an argument. execFile with argv is safe from
@@ -85,6 +85,12 @@ async function lookUp({ enricher, groups, key }: Candidate): Promise<Answer> {
   return { title: prefix ? `${prefix} · ${base}` : base };
 }
 
+interface PromptRow {
+  session_id: string;
+  cwd: string | null;
+  first_prompt: string;
+}
+
 function candidatesFor(db: DB, cfg: Config): Candidate[] {
   const enabled = cfg.enrichers.filter((e) => e.enabled);
   if (enabled.length === 0) return [];
@@ -95,11 +101,29 @@ function candidatesFor(db: DB, cfg: Config): Candidate[] {
        WHERE enriched_title IS NULL AND first_prompt IS NOT NULL
          AND (enrich_attempted_at IS NULL OR enrich_attempted_at < ?)`,
     )
-    .all(Date.now() - RETRY_AFTER_MS) as { session_id: string; cwd: string | null; first_prompt: string }[];
+    .all(Date.now() - RETRY_AFTER_MS) as PromptRow[];
+  return matching(rows, enabled);
+}
 
+/**
+ * Whether the command still answers for the id it resolved last. It tells a broken command
+ * from ids that will never resolve, such as deleted issues.
+ */
+async function stillWorks(db: DB, enricher: EnricherConfig): Promise<boolean> {
+  const rows = db
+    .prepare(
+      `SELECT session_id, cwd, first_prompt FROM session
+       WHERE enriched_title IS NOT NULL AND first_prompt IS NOT NULL ORDER BY enrich_attempted_at DESC`,
+    )
+    .all() as PromptRow[];
+  const known = matching(rows, [enricher])[0];
+  return known !== undefined && "title" in (await lookUp(known));
+}
+
+function matching(rows: PromptRow[], enrichers: EnricherConfig[]): Candidate[] {
   const out: Candidate[] = [];
   for (const row of rows) {
-    for (const enricher of enabled) {
+    for (const enricher of enrichers) {
       const needle = enricher.when?.cwdMatches;
       if (needle && !(row.cwd ?? "").includes(needle)) continue;
       let m: RegExpExecArray | null;
@@ -170,14 +194,12 @@ export async function enrichTitles(db: DB, cfg: Config): Promise<number> {
   await Promise.all(workers);
 
   // Record failures too: an unresolvable id must not be retried every pass.
-  const now = Date.now();
-  for (const { item } of failed) {
-    // A time in the past, so that a broken command is tried again sooner than a single id.
-    const at = working.has(item.enricher) ? now : now - RETRY_AFTER_MS + RETRY_BROKEN_MS;
-    update.run(null, item.key, at, item.sessionId);
-  }
   for (const enricher of new Set(failed.map((f) => f.item.enricher))) {
     const mine = failed.filter((f) => f.item.enricher === enricher);
+    const works = working.has(enricher) || (await stillWorks(db, enricher));
+    // A time in the past, so that a broken command is tried again sooner than a single id.
+    const at = works ? Date.now() : Date.now() - RETRY_AFTER_MS + RETRY_BROKEN_MS;
+    for (const { item } of mine) update.run(null, item.key, at, item.sessionId);
     const tried = candidates.filter((c) => c.enricher === enricher).length;
     console.error(`enricher "${enricher.name}": no title for ${mine.length} of ${tried} sessions; the first: ${mine[0]!.problem}`);
   }

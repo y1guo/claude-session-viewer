@@ -116,6 +116,11 @@ describe("enrichTitles", () => {
     expect(await enrichTitles(db, tool(`[ "$1" = ABC-1 ] && echo '{"title":"Found"}'`))).toBe(1);
     expect(titleOf("s1")).toBe("Found");
     expect(due("s2")).toBeGreaterThan(23 * HOUR);
+
+    // Alone in its pass, the unknown id still waits a day, because the known one still resolves.
+    db.prepare("UPDATE session SET enrich_attempted_at = enrich_attempted_at - ?").run(24 * HOUR + 1000);
+    expect(await enrichTitles(db, tool(`[ "$1" = ABC-1 ] && echo '{"title":"Found"}'`))).toBe(0);
+    expect(due("s2")).toBeGreaterThan(23 * HOUR);
     said.mockRestore();
   });
 

@@ -308,6 +308,12 @@ describe("indexOnce", () => {
     expect(row.last_activity_at).toBe(Date.parse("2026-09-01T10:00:00.000Z"));
   });
 
+  it("leaves last activity NULL, not 0, when no record has a date", () => {
+    writeFileSync(join(projectDir(), "sess-undated.jsonl"), line({ type: "user", sessionId: "sess-undated", message: { content: "hello" } }));
+    indexOnce(db, defaultConfig);
+    expect(db.prepare("SELECT last_activity_at AS at FROM session WHERE session_id='sess-undated'").get()).toEqual({ at: null });
+  });
+
   it("skips an unreadable file instead of losing the whole pass", () => {
     writeFileSync(join(projectDir(), "sess-ok.jsonl"), line(assistant("sess-ok", "m1", "2026-09-01T10:00:00.000Z", 10)));
     mkdirSync(join(projectDir(), "sess-dir.jsonl")); // a directory where a transcript is expected
@@ -405,6 +411,14 @@ describe("boilerplate detection", () => {
     recomputeBoilerplate(db);
     const inputs = { aiTitle: null, enrichedTitle: null, firstPrompt: prompt(3), prLink: null, cwd: null, sessionId: "s3" };
     expect(titleFor(inputs, defaultConfig, { boilerplate: getBoilerplate(db) })).toBe("Please fix item 3");
+  });
+
+  it("keeps a prompt as the title when an id is all that sets it apart", () => {
+    const prompt = (i: number): string => `Review commit 3f2a9c1${i}`;
+    for (let i = 0; i < 8; i++) db.prepare("INSERT INTO session (session_id, first_prompt) VALUES (?,?)").run(`s${i}`, prompt(i));
+    recomputeBoilerplate(db);
+    const inputs = { aiTitle: null, enrichedTitle: null, firstPrompt: prompt(3), prLink: null, cwd: "/w/app", sessionId: "s3" };
+    expect(titleFor(inputs, defaultConfig, { boilerplate: getBoilerplate(db) })).toBe("Review commit 3f2a9c13");
   });
 
   it("drops a saved name that repeated the generated title once that title changes", () => {

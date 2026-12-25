@@ -92,7 +92,7 @@ CREATE TABLE session (
   pr_number        INTEGER,
   enriched_title   TEXT,
   enrich_key       TEXT,
-  enrich_attempted_at INTEGER,
+  enrich_attempted_at INTEGER, -- set back in time after a failure that is to be retried sooner
   started_at       INTEGER,
   last_activity_at INTEGER,
   user_turns       INTEGER NOT NULL DEFAULT 0,
@@ -133,7 +133,7 @@ CREATE INDEX agent_session ON agent(session_id);
 
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 
--- Prompt lines that recur verbatim across many sessions. Automated harnesses open every
+-- Prompt lines that recur across many sessions, stored with their ids masked. Automated harnesses open every
 -- session with the same preamble, which makes it useless as a title; this table is how we
 -- learn that from the data instead of hardcoding any particular tool's wording.
 CREATE TABLE boilerplate (line TEXT PRIMARY KEY);

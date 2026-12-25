@@ -230,10 +230,10 @@ turn it into a title:
 
 Enabling one means that command runs on your machine and may reach the network — it is
 the only thing in this app meant to. A missing binary, a timeout, or a non-zero exit is
-a skipped enrichment, never an error; the service's log says why, and it is tried again
-within an hour if every lookup failed, or after a day if only some did. Commands are spawned as argv with no shell, and
-arguments come only from regex captures, never from raw transcript text. Results are
-cached per id.
+a skipped enrichment, never an error. The service's log says why, and the lookup is tried
+again after a day, or after an hour if the command itself seems to be failing. Commands are
+spawned as argv with no shell, and arguments come only from regex captures, never from raw
+transcript text. Results are cached per id.
 
 ## Commands
 

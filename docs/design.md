@@ -305,8 +305,9 @@ Rules the implementation must hold to:
   session row. Resolve once, not per render. **Failures are recorded too** (an attempt
   timestamp, retried after 24 h) — otherwise an enabled enricher whose binary is missing
   re-spawns hundreds of processes on every pass, forever. When nothing in a pass could be
-  resolved, the command itself is failing, so those are retried after an hour: titles come
-  back soon after someone logs in again.
+  resolved, an id that resolved before is looked up once more. If that fails too, or there is
+  none, the command itself is taken to be failing and the retry comes after an hour, so titles
+  come back soon after someone logs in again.
 - **Captures are validated before they become argv.** `execFile` with an argument vector
   is immune to shell metacharacters, but a value beginning with `-` would still be read as
   an *option* by the nominated command, so ids are restricted to identifier characters.
@@ -396,7 +397,6 @@ Ambiguity here is the main way this kind of tool ends up lying to you, so they'r
 - **Context tokens** (per call) = `input + cache_read + cache_creation`.
   - **Peak context** = max over the session's calls. This is "how close did I get to
     the wall" — the number you actually asked for.
-  - **Final context** = last call's value.
   - **Context %** = peak ÷ the window of the model that **produced that peak** (stored as
     `session.peak_model`). Using the session's first-listed model instead is wrong: the
     model list is unordered, and an entry with no known window silently falls back to the

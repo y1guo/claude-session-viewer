@@ -96,9 +96,10 @@ export function headline(text: string, boilerplate: Set<string>): string | null 
   const lines = text.split("\n").map((l) => l.trim());
   const labelled = lines.slice(0, 15).find((l) => TITLE_LINE.test(l));
   if (labelled) return plain(TITLE_LINE.exec(labelled)![1]!);
-  const useful = lines.filter(
-    (l) => /[\p{L}\p{N}]/u.test(l) && !boilerplate.has(maskIds(l)) && !l.startsWith("```") && !/^@"[^"]*"$/.test(l),
-  );
+  const content = lines.filter((l) => /[\p{L}\p{N}]/u.test(l) && !l.startsWith("```") && !/^@"[^"]*"$/.test(l));
+  const own = content.filter((l) => !boilerplate.has(maskIds(l)));
+  // When only the ids tell this prompt from others, a line with one is still its best name.
+  const useful = own.length ? own : content.filter((l) => maskIds(l) !== l);
   // Quoted lines and bare ids only when the prompt has nothing better.
   const pick = useful.find((l) => !l.startsWith(">") && !OPAQUE_LINE.test(l)) ?? useful[0];
   return pick ? plain(pick.replace(/^>\s*/, "")) || null : null;

@@ -89,7 +89,7 @@ describe("reading a transcript", () => {
   it("finds every message of a request, also one built from several lines", () => {
     const reqs = [...parse(shop()).reqs];
     expect(reqs).toHaveLength(4);
-    expect(reqs.flatMap((r) => r.tail).every((line) => line >= 0)).toBe(true);
+    expect(reqs.flatMap((r) => r.tail).every((index) => index >= 0)).toBe(true);
   });
 
   it("counts a row that was written twice once, but lists both lines", () => {
