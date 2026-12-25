@@ -3,10 +3,12 @@ import type { LineageAgent, LineageSession, ModelUsage } from "../src/shared/typ
 import { beside, fit, hold, zoomAt, type Camera } from "../src/next/camera.js";
 import { layout } from "../src/next/layout.js";
 import { totals } from "../src/next/Ran.js";
-import { place } from "../src/next/place.js";
+import { place, placeField } from "../src/next/place.js";
+import { search } from "../src/next/Choice.js";
+import { FACETS, join, narrow, optionsOf, readFilter, split, tellsApart } from "../src/next/filter.js";
 
 const row = (sessionId: string, over: Partial<LineageSession> = {}): LineageSession =>
-  ({ sessionId, title: sessionId, parentId: null, coordinatorId: null, project: null, live: "ended", lastActivityAt: 1, agents: [], rollup: { costUsd: 1 }, ...over }) as unknown as LineageSession;
+  ({ sessionId, title: sessionId, parentId: null, coordinatorId: null, project: null, live: "ended", lastActivityAt: 1, models: [], agents: [], rollup: { costUsd: 1 }, ...over }) as unknown as LineageSession;
 const keys = (l: ReturnType<typeof layout>): string[] => l.nodes.map((n) => n.key);
 
 describe("the map", () => {
@@ -148,5 +150,83 @@ describe("the models of a session", () => {
   it("adds up each model and effort once, the dearest first and those without a price last", () => {
     const list = totals([use("a", "high", 3, 2), use("a", "low", 1, 0.5)], [{ usage: [use("a", "low", 4, 4)] }, { usage: [use("a", "low", 1, null), use("b", null, 9, null)] }]);
     expect(list.map((t) => [t.use.model, t.use.effort, t.calls, t.cost, t.itself, t.agents])).toEqual([["a", "low", 6, 4.5, true, 2], ["a", "high", 3, 2, true, 0], ["b", null, 9, null, false, 1]]);
+  });
+});
+
+describe("the filters of the map", () => {
+  const none = readFilter(new URLSearchParams());
+  const rows = [
+    row("root", { projectGroup: "a", cwd: "/w/a", models: ["claude-opus-4-8"] }),
+    row("mid", { projectGroup: "a", cwd: "/w/a/sub", parentId: "root", live: "busy" }),
+    row("leaf", { projectGroup: "b", cwd: "/w/b", parentId: "mid", agents: [{ agentId: "x", agentType: "Explore", description: "Find the leak" }] as never }),
+    row("other", { projectGroup: "c, d", cwd: "/w/c", gitBranch: "main" }),
+  ];
+  const found = (params: string): { shown: string[]; matches: string[] } => {
+    const { shown, matches } = narrow(rows, readFilter(new URLSearchParams(params)));
+    return { shown: shown.map((s) => s.sessionId), matches: [...matches] };
+  };
+
+  it("keeps those before a match, so that it stays in its tree", () => {
+    expect(found("project=b")).toEqual({ shown: ["root", "mid", "leaf"], matches: ["leaf"] });
+    expect(found("project=a")).toEqual({ shown: ["root", "mid"], matches: ["root", "mid"] });
+  });
+
+  it("takes any value of one list and asks for all lists", () => {
+    expect(found("project=a,b").matches).toEqual(["root", "mid", "leaf"]);
+    expect(found("project=a,b&state=busy").matches).toEqual(["mid"]);
+    expect(found("agents=Explore&project=a").shown).toEqual([]);
+    expect(found("model=Opus 4.8").matches).toEqual(["root"]);
+  });
+
+  it("finds what ran further down in a folder, but not in one whose name only starts the same", () => {
+    expect(found("folder=/w/a").matches).toEqual(["root", "mid"]);
+    expect(found("folder=/w").matches).toHaveLength(4);
+    expect(found("folder=/w/a/su").matches).toEqual([]);
+  });
+
+  it("searches agents too, and wants every word", () => {
+    expect(found("q=leak find").matches).toEqual(["leaf"]);
+    expect(found("q=leak nothing").matches).toEqual([]);
+  });
+
+  it("keeps names with a comma in the address", () => {
+    const names = ["c, d", "100%", "x"];
+    expect(split(new URLSearchParams({ v: join(names) }).get("v")!)).toEqual(names);
+    expect(narrow(rows, readFilter(new URLSearchParams({ project: join(["c, d"]) }))).matches).toEqual(new Set(["other"]));
+  });
+
+  it("counts for each list what the other lists leave, and keeps what is chosen", () => {
+    const project = FACETS.find((f) => f.key === "project")!;
+    const count = (f: typeof none): (string | undefined)[][] => optionsOf(project, rows, f).map((o) => [o.value, o.note]);
+    expect(count(none)).toEqual([["a", "2"], ["b", "1"], ["c, d", "1"]]);
+    expect(count({ ...none, chosen: { ...none.chosen, project: ["b"], state: ["busy"] } })).toEqual([["a", "1"], ["b", "0"]]);
+  });
+});
+
+describe("what the lists of filters offer", () => {
+  const facet = (key: string): (typeof FACETS)[number] => FACETS.find((f) => f.key === key)!;
+  const none = readFilter(new URLSearchParams());
+  it("leaves out a list that cannot tell the sessions apart", () => {
+    expect(tellsApart(facet("folder"), [row("a", { cwd: "/w/a" }), row("b", { cwd: "/w/a" })])).toBe(false);
+    expect(tellsApart(facet("branch"), [row("a", { gitBranch: "main" }), row("b")])).toBe(true);
+  });
+
+  it("leaves out folders that only lead to others", () => {
+    const rows = [row("a", { cwd: "/w/x/a" }), row("b", { cwd: "/w/x/b" }), row("c", { cwd: "/w/y/z/c" }), row("d", { cwd: "/w/x" })];
+    expect(optionsOf(facet("folder"), rows, none).map((o) => [o.value, o.note])).toEqual([["/w/x", "3"], ["/w/x/a", "1"], ["/w/x/b", "1"], ["/w/y/z/c", "1"]]);
+  });
+});
+
+describe("the field of a long list", () => {
+  const options = [{ value: "1", name: "…/work/viewer", also: "/home/me/work/viewer" }, { value: "2", name: "Mapper" }];
+  it("finds every word, in the longer name too", () => {
+    expect(search(options, "VIEW home").map((o) => o.value)).toEqual(["1"]);
+    expect(search(options, " ")).toEqual(options);
+  });
+
+  it("stays over the button, with the rows on the side that has room, inside the window", () => {
+    expect(placeField({ top: 200, height: 40 }, 100, 900)).toEqual({ up: false, height: 696 });
+    expect(placeField({ top: 840, height: 40 }, 100, 900)).toEqual({ up: true, height: 876 });
+    expect(placeField({ top: 200, height: 40 }, 10, 900)).toEqual({ up: false, height: 452 });
   });
 });

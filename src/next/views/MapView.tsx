@@ -1,13 +1,15 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { Marks } from "../Time.js";
 import { BAR, CanvasBar, EDGE, forBrowser, MARKS, MiniMap, ownKey, useCanvas, type Canvas } from "../Canvas.js";
 import { beside, overlap, type Box, type Camera, type Side } from "../camera.js";
 import type { LineageAgent, LineageResponse, LineageSession } from "../../shared/types.js";
 import { useApi, useApp, type Source } from "../data.js";
-import { dayTime, plural, relative, usd } from "../format.js";
+import { dayTime, exact, plural, relative, STATE, usd } from "../format.js";
+import { Choice, Choices } from "../Choice.js";
+import { COSTS, FACETS, isEmpty, join, narrow, optionsOf, readFilter, tellsApart, type Filter } from "../filter.js";
 import { layout, type Node, type Plan } from "../layout.js";
-import { go, sessionUrl, setParams } from "../route.js";
-import { Empty, Fact, Head, Loading, linkTo, Problem, Say, Segments, sessionLink, SourceButton, STATE, State } from "../ui.js";
+import { go, sessionUrl, setParams, useKept } from "../route.js";
+import { Empty, Fact, Head, Loading, linkTo, Problem, Say, Segments, sessionLink, SourceButton, State } from "../ui.js";
 
 const RANGES = [["1", "1 day"], ["7", "7 days"], ["30", "30 days"], ["all", "All"]] as [string, string][];
 /** The start of a range that ends now; 1 stands for the beginning. */
@@ -33,34 +35,75 @@ export function MapView({ params }: { params: URLSearchParams }): JSX.Element {
   const page = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   useLayoutEffect(() => setWidth(page.current!.clientWidth), []);
-  const agents = d?.sessions.reduce((n, s) => n + s.agents.length, 0) ?? 0;
+  const [text, setText] = useKept("q");
+  const query = useDeferredValue(text);
+  // The address is the filter, apart from the text, which gets there a moment after it is typed.
+  const address = [...FACETS.map((f) => f.key), "cost"].map((k) => params.get(k) ?? "").join("\n");
+  const filter = useMemo((): Filter => {
+    const f = readFilter(params);
+    return { ...f, text: query, cost: showCost ? f.cost : 0 };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `address` is all that is read of `params`
+  }, [address, query, showCost]);
+  const all = isEmpty(filter);
+  const { shown, matches } = useMemo(() => narrow(d?.sessions ?? [], filter), [d, filter]);
+  const agents = shown.reduce((n, s) => n + (matches.has(s.sessionId) ? s.agents.length : 0), 0);
+  const clear = (): void => {
+    setText("");
+    setParams(Object.fromEntries(["q", "cost", ...FACETS.map((f) => f.key)].map((k) => [k, null])));
+  };
 
   return (
     <div className="mappage" ref={page}>
       <Head
         title={<Say plain="Recorded links between sessions">Who started whom</Say>}
         aside={<>
-          <Fact name="Linked sessions" tip="Sessions that started another one, or were started by one.">{d?.sessions.length ?? "…"}</Fact>
+          <Fact name="Linked sessions" tip="Sessions that started another one, or were started by one.">{!d ? "…" : all ? exact(d.sessions.length) : `${exact(matches.size)} of ${exact(d.sessions.length)}`}</Fact>
           <Fact name="Agents" tip="Helpers that a session started inside itself. Each has a transcript of its own.">{agents}</Fact>
           <SourceButton source={() => source(showCost)} />
         </>}
       >
         Each session follows the one that started it. Dots are its agents{showCost ? ", larger when they cost more" : ""}.{d?.unlinked ? ` ${plural(d.unlinked, "more session")} recorded no link and ${d.unlinked === 1 ? "is" : "are"} not drawn.` : ""}
       </Head>
-      <div className="filters"><Ranges value={range} fallback="7" /><span className="mute small maphint">Drag or scroll to move. Pinch, or hold ⌘ and scroll, to zoom. Double-click a session to open it.</span></div>
-      {!d ? (answer.error ? <Problem text={answer.error} retry={answer.retry} /> : <Loading what="the map" />) : !d.sessions.length ? <Empty>No session recorded a link in this time.</Empty> : width > 0 && <Chart key={range} width={width} range={range} sessions={d.sessions} at={params.get("at")} agent={params.get("agent")} />}
+      <div className="filters mapsearch">
+        <Ranges value={range} fallback="7" />
+        <input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Filter by any name" aria-label="Filter sessions by name, project, folder, branch or agent" />
+        {/* In place of the hint, so that the first filter moves nothing. */}
+        <span className="mute small" role="status">{!all && d ? `${plural(matches.size, "match", "matches")}${shown.length > matches.size ? ". Faint ones only lead to a match." : ""}` : ""}</span>
+        {!all && <button className="btn" onClick={clear}>Clear filters</button>}
+        {all && <span className="mute small maphint">Drag or scroll to move. Pinch, or hold ⌘ and scroll, to zoom. Double-click a session to open it.</span>}
+      </div>
+      <div className="filters mapfilters">
+        {d && <Filters sessions={d.sessions} filter={filter} />}
+      </div>
+      {!d ? (answer.error ? <Problem text={answer.error} retry={answer.retry} /> : <Loading what="the map" />) : !d.sessions.length ? <Empty>No session recorded a link in this time.</Empty>
+        : !shown.length ? <Empty>No session on the map matches these filters.</Empty>
+          : width > 0 && <Chart key={`${range}\n${query}\n${address}`} width={width} range={range} filter={`${query}\n${address}`} sessions={shown} matches={matches} at={params.get("at")} agent={params.get("agent")} />}
     </div>
   );
 }
 
+/** One list for each thing to filter by, where it can tell the sessions apart. */
+function Filters({ sessions, filter }: { sessions: LineageSession[]; filter: Filter }): JSX.Element {
+  const { showCost } = useApp();
+  const useful = useMemo(() => new Set(FACETS.filter((f) => tellsApart(f, sessions)).map((f) => f.key)), [sessions]);
+  return (
+    <>
+      {FACETS.filter((f) => useful.has(f.key) || filter.chosen[f.key]!.length).map((f) => (
+        <Choices key={f.key} label={f.name} tip={f.tip} value={filter.chosen[f.key]!} name={f.label ?? String} full={f.full} options={() => optionsOf(f, sessions, filter)} onChange={(v) => setParams({ [f.key]: join(v) })} />
+      ))}
+      {showCost && <Choice label="Cost" value={filter.cost ? String(filter.cost) : ""} onChange={(v) => setParams({ cost: v })} options={[{ value: "", name: "Any cost" }, ...COSTS.map((c) => ({ value: String(c), name: `$${c} or more` }))]} />}
+    </>
+  );
+}
+
 /** Where the map was left, so that Back from a session shows the same place. */
-let left: { range: string; plan: Plan; camera: Camera; named: ReadonlySet<string> } | null = null;
+let left: { range: string; filter: string; plan: Plan; camera: Camera; named: ReadonlySet<string> } | null = null;
 
 const select = (at: string | null, agent: string | null = null): void => setParams({ at, agent });
 
-function Chart({ width, range, sessions, at, agent }: { width: number; range: string; sessions: LineageSession[]; at: string | null; agent: string | null }): JSX.Element {
+function Chart({ width, range, filter, sessions, matches, at, agent }: { width: number; range: string; filter: string; sessions: LineageSession[]; matches: ReadonlySet<string>; at: string | null; agent: string | null }): JSX.Element {
   const { showCost } = useApp();
-  const [before] = useState(() => (left?.range === range ? left : null));
+  const [before] = useState(() => (left?.range === range && left.filter === filter ? left : null));
   const [named, setNamed] = useState<ReadonlySet<string>>(() => before?.named ?? new Set());
   const [near, setNear] = useState<string | null>(null);
   const plan = useMemo(() => layout(sessions, named, width - MARKS - 2 * EDGE - 2), [sessions, named, width]);
@@ -85,7 +128,7 @@ function Chart({ width, range, sessions, at, agent }: { width: number; range: st
     canvas.swap(to ? { ...c, x: c.x + (anchor.x - to.x) * c.z, y: c.y + (anchor.y - to.y) * c.z } : c);
   }, [plan]);
   useEffect(() => () => {
-    left = { range, plan: last.current, camera: canvas.now(), named: namedNow.current };
+    left = { range, filter, plan: last.current, camera: canvas.now(), named: namedNow.current };
   }, []);
   const namedNow = useRef(named);
   namedNow.current = named;
@@ -159,13 +202,13 @@ function Chart({ width, range, sessions, at, agent }: { width: number; range: st
           })}
         </svg>
         {plan.families.map((f) => <div key={f.key} className="family" aria-hidden="true" style={{ left: plan.w, top: f.y }}><b>{f.name}</b><span>{`${f.about ?? plural(f.sessions, "session")}${f.agents ? `, ${plural(f.agents, "agent")}` : ""}${showCost ? `, ${usd(f.cost)}` : ""}`}</span></div>)}
-        {plan.nodes.map((n) => <Item key={n.key} n={n} on={kin?.has(n.key) ?? false} chosen={n === chosen} agent={n === chosen ? agent : null} named={named.has(n.key)} showCost={showCost} />)}
+        {plan.nodes.map((n) => <Item key={n.key} n={n} on={kin?.has(n.key) ?? false} chosen={n === chosen} agent={n === chosen ? agent : null} named={named.has(n.key)} faint={n.session !== null && !matches.has(n.key)} showCost={showCost} />)}
       </div>
       <Marks canvas={canvas} plan={plan} since={since} />
       <CanvasBar canvas={canvas} chosen={center} />
       <MiniMap canvas={canvas} size={plan}>
         {plan.families.map((f) => !f.loose && <rect key={`${f.key}-`} className="tree" x={f.x} y={f.y} width={f.w} height={f.h} />)}
-        {plan.nodes.map((n) => <rect key={n.key} className={n.session ? STATE[n.session.live].className : "cloud"} data-chosen={n === chosen || undefined} x={n.x} y={n.y} width={n.w} height={n.h} />)}
+        {plan.nodes.map((n) => <rect key={n.key} className={n.session ? STATE[n.session.live].className : "cloud"} data-chosen={n === chosen || undefined} opacity={n.session && !matches.has(n.key) ? 0.4 : undefined} x={n.x} y={n.y} width={n.w} height={n.h} />)}
       </MiniMap>
     </div>
   );
@@ -174,10 +217,10 @@ function Chart({ width, range, sessions, at, agent }: { width: number; range: st
 const agentName = (a: LineageAgent): string => a.description ?? a.agentType ?? "Agent";
 const agentCost = (a: LineageAgent, showCost: boolean): string => `${plural(a.apiCalls, "call")}${!showCost || a.costUsd === null ? "" : `, ${usd(a.costUsd)}`}`;
 
-const Item = memo(function Item({ n, on, chosen, agent, named, showCost }: { n: Node; on: boolean; chosen: boolean; agent: string | null; named: boolean; showCost: boolean }): JSX.Element {
+const Item = memo(function Item({ n, on, chosen, agent, named, faint, showCost }: { n: Node; on: boolean; chosen: boolean; agent: string | null; named: boolean; faint: boolean; showCost: boolean }): JSX.Element {
   const s = n.session;
   return (
-    <div data-key={n.key} data-live={s ? STATE[s.live].className : undefined} className={`node ${s ? "" : "cloud"} ${on ? "on" : ""} ${chosen ? "chosen" : ""}`} style={{ left: n.x, top: n.y, width: n.w, height: n.h }}>
+    <div data-key={n.key} data-live={s ? STATE[s.live].className : undefined} className={`node ${s ? "" : "cloud"} ${on ? "on" : ""} ${chosen ? "chosen" : ""} ${faint ? "faint" : ""}`} style={{ left: n.x, top: n.y, width: n.w, height: n.h }}>
       {s ? (
         <a {...sessionLink(s.sessionId)} onClick={undefined} className="main" aria-current={chosen || undefined}>
           <b data-morph="title">{n.name}</b>

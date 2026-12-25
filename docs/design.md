@@ -1242,6 +1242,11 @@ about 1 s to the end.
   through `--k`. The boxes and lines never change, so zooming out always keeps the trees.
 - A press selects, and a double press opens, so that a press while moving loses nothing. The
   selection is in the address, and the place of the camera is kept for the way back.
+- The filters (`filter.ts`) work on what the page already has. A session passes when every list
+  that has something chosen has one of its values. Those before a match up to the root stay,
+  fainter, because a match without them would lose its tree and its place in time. A folder also
+  finds what ran below it. The numbers in a list count what the other filters leave. The filter
+  is in the address, and another filter opens the map anew.
 - The details stand beside what is selected (`beside` in `camera.ts`), on the side they had
   while it has space, and follow the camera through `onPaint`. They say when a session
   started, because the range picks sessions by their last activity.

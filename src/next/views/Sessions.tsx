@@ -4,7 +4,7 @@ import type { SessionRow } from "../../shared/types.js";
 import { Choice } from "../Choice.js";
 import { useApi, useApp, type Source } from "../data.js";
 import { TERMS } from "../glossary.js";
-import { clock, dayName, exact, plural, relative, tokens, usd } from "../format.js";
+import { clock, dayName, exact, hasWords, plural, relative, tokens, usd, wordsOf } from "../format.js";
 import { useWidth } from "../Landscape.js";
 import { metricFigures, MetricHeads, Metrics, useColumns } from "../Metrics.js";
 import { useKept } from "../route.js";
@@ -48,9 +48,9 @@ export function Sessions(): JSX.Element {
     return [...n].sort((a, b) => b[1] - a[1]);
   }, [sessions]);
   const rows = useMemo(() => {
-    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    const words = wordsOf(query);
     return sessions
-      .filter((s) => (!group || s.projectGroup === group) && (!slot || ((s.startedAt ?? 0) <= slot.to && (s.lastActivityAt ?? 0) >= slot.from)) && words.every((w) => `${s.title} ${s.projectGroup} ${s.gitBranch ?? ""} ${s.sessionId}`.toLowerCase().includes(w)))
+      .filter((s) => (!group || s.projectGroup === group) && (!slot || ((s.startedAt ?? 0) <= slot.to && (s.lastActivityAt ?? 0) >= slot.from)) && hasWords(`${s.title} ${s.projectGroup} ${s.gitBranch ?? ""} ${s.sessionId}`, words))
       .map((s) => ({ s, by: sort === "recent" ? (s.lastActivityAt ?? 0) : sort === "peak" ? s.peakContext : columns.find((c) => c.key === sort)!.value(s, metrics.data?.[s.sessionId]) }))
       .sort((a, b) => b.by - a.by || (b.s.lastActivityAt ?? 0) - (a.s.lastActivityAt ?? 0))
       .map(({ s }) => s);

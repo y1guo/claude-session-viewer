@@ -1,10 +1,10 @@
 import type { ReactNode } from "react";
 import { CAUSES } from "../../shared/deep.js";
 import { useApp } from "../data.js";
-import { CAUSE, LAYER } from "../format.js";
+import { CAUSE, LAYER, STATE } from "../format.js";
 import { CALL, INTERPRETATIONS, TAGS, TERMS } from "../glossary.js";
 import { urlOf } from "../route.js";
-import { Head, linkTo, Shape, STATE, Swatch } from "../ui.js";
+import { Head, linkTo, Shape, Swatch } from "../ui.js";
 
 /** An invented session: it grows, is compacted, and then goes past the usual limit. */
 const SAMPLE = [...Array(48).keys()].map((i): [number, number, number] => {
