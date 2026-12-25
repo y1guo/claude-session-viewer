@@ -4,11 +4,11 @@ Written 2026-09-01 by Claude Opus 5, at the end of the investigation/design pass
 `~/GitHub/y1guo/coding-agent-configs`. This note exists so the next agent does not
 re-derive what has already been verified.
 
-## Current phase: M1, M3, M4 and M6 are built
+## Current phase: the plan is built
 
 The indexer, the Sessions, Map, Timeline and Insights views, live polling with SSE, the
-optional enricher and the desktop app's titles are running. Of M2, the separate `/live`
-dashboard is open; see `design.md` §8.
+optional enricher and the desktop app's titles are running. The plan in `design.md` §8 has
+nothing open.
 
 `/next` is a second, newer interface on the same server with its own index; see `design.md`
 §13. The current one stays at `/` until Yi decides otherwise.
@@ -43,8 +43,8 @@ plan; those are the truth, not the surrounding prose.
    not excluded. The full 6,106-file corpus is in scope. **This is the load-bearing
    answer** — see "The multica problem" below, and `design.md` §1.6.
 3. **Dollar cost** — out of scope for v1.
-4. **Live sessions** — build a **separate compact `/live` dashboard** (5–10 big cards,
-   second-monitor material), in addition to pinning live rows in the table.
+4. **Live sessions** — pinned first in the list, and **Now** in `/next`. The separate `/live`
+   dashboard was dropped on 2026-12-25.
 5. **Retention** — **mirror the filesystem.** Prune index rows when a JSONL disappears.
 
 6. **Multica issue titles** — an **optional enricher** (`design.md` §4.4), never a

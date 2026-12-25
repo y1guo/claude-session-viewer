@@ -608,17 +608,10 @@ Four views on one index, reached from a sidebar that also holds the folder filte
   chart series. Light and dark follow the system unless the sidebar says otherwise.
 - Cost is cross-cutting, not its own view.
 
-### 6.2 Live dashboard (separate view)
+### 6.2 Live dashboard *(dropped 2026-12-25)*
 
-A dedicated `/live` route, not just pinned rows: 5–10 large cards, one per running
-session, meant to be left open on a second monitor. Each card shows the session name
-from `sessions/<pid>.json`, busy/idle state, project group, elapsed time, current
-context tokens against the model limit, and last activity ("42 s ago"). Cards reorder so
-`busy` floats to the top; SSE drives updates so it never needs a refresh. Empty state
-says "nothing running".
-
-The table *also* pins live sessions to the top with a status dot — that's free once
-liveness is computed, and the two views serve different moments.
+A separate `/live` page with large cards for the open sessions was planned here. **Now** in
+`/next` (§13) does that job, and the classic list pins the open sessions first.
 
 ### 6.3 Timeline (the visualization)
 
@@ -687,8 +680,8 @@ context, group labels, and live status — with a non-degenerate title for the m
 ones. Note the corpus is ~1,980 *sessions* across ~6,200 transcript **files**; the
 difference is ~4,230 subagent transcripts. **Done.**
 
-**M2 — Live dashboard.** *(polling + SSE + the busy/idle dot landed with M1.)* Remaining:
-the standalone `/live` view (§6.2). Open sessions are pinned first in the list.
+**M2 — Live sessions.** *(Done.)* Polling, SSE, the busy/idle dot, open sessions pinned first,
+and **Now** in `/next`. The separate `/live` page was dropped (§6.2).
 
 **M3 — Overview (now Insights).** *(Done.)* `/api/stats` with hour/day/week/month bucketing, cost
 estimation, and the Overview tab: hero cost figure, six stat tiles, context-re-read and
@@ -710,10 +703,11 @@ when the session began before the window, so clipping is visible rather than sil
 misleading; and the render is **capped at 400 sessions** with the omitted count shown,
 because a Gantt with thousands of bars is neither readable nor fast.
 
-**M5 — Polish & portability.** *(Config, presets, README and the LaunchAgent are in.)* Config loading + group rules, `config.example.json`,
-presets, keyboard nav, README, launchd plist. Verify a **zero-config** run produces
-sensible groups and titles on a machine that is not Yi's — no hardcoded paths anywhere in
-the shipped defaults.
+**M5 — Polish & portability.** *(Done.)* Config loading and group rules, `config.example.json`,
+range presets, README, launchd plist. A run without a config was checked on 2026-12-25, on Yi's Mac but
+with an empty home folder, no `claude` on `PATH` and only a port set: an empty `~/.claude`
+gave an empty list, and 342 invented transcripts gave 65 sessions in sensible groups, none
+titled by its id alone. Every page of both interfaces opened. It has not been run on a second computer.
 
 **M6 — Enrichers (optional).** *(Done.)* The §4.4 contract plus the multica entry in
 `config.example.json`, disabled. Only worth building if the id-only titles from M1 prove
@@ -740,8 +734,8 @@ Resolved:
    not a bill. Prices live in `src/server/pricing.ts`, are overridable via
    `modelPricing`, and an unpriced model contributes nothing rather than guessing.
    `showCost: false` hides it entirely.
-4. **Live sessions** — a **separate compact dashboard** at `/live` (§6.2), *plus* the
-   free pinning in the table.
+4. **Live sessions** — pinned first in the list, and **Now** in `/next`. The separate
+   dashboard that was decided here first was dropped on 2026-12-25 (§6.2).
 5. **Retention** — **mirror the filesystem.** Deleted transcripts disappear from the
    index; the indexer prunes rows whose file is gone.
 6. **Multica issue titles** — resolved as an **optional enricher** (§4.4), not a
@@ -761,211 +755,49 @@ Still open:
   should that one bucket collapse by (per day? per workspace?), and is a "Load more"
   pager enough in the meantime? Best answered by using the table.
 
-## 10. Search (specified 2026-09-15, not yet scheduled)
+## 10. Search *(specified 2026-09-15, settled 2026-12-25)*
 
-Today's search box is a single `LIKE '%q%'` over four metadata columns. It was never
-designed; it accreted. This section specifies what it should become. Nothing here is
-scheduled — it is the target to build toward, in the stages of §10.9.
+The classic list filters on titles, prompts, folder and id with `LIKE '%q%'`. The plan was a query
+language, a text index and four stages. What became of them:
 
-### 10.1 What the corpus actually contains
+| Stage | Outcome |
+|---|---|
+| The message layer | Built differently: §13 |
+| Search through all transcripts | Built in `/next`: `⌘K` finds the text of any record and opens the session at it |
+| Search inside one session | Built in `/next`: the search of **Records** |
+| Typed filters such as `cost:>1 last:7d` | Dropped: the lists have filters and sorting to click |
+| Charts that follow a search | Dropped with the typed filters |
 
-Measured over the whole corpus, reproducible with
-`tsx scripts/measure-search-corpus.mts --fts`:
+### 10.1 What the corpus contained
+
+Measured 2026-09-15 on 6,946 transcripts, 1.9 GB:
 
 | | records | bytes |
 |---|---|---|
-| transcripts | 6,946 files (2,730 session + 4,216 subagent) | 1.9 GB |
 | user prompts (`promptSource` present) | 4,327 | 8.6 MB |
 | assistant prose | 26,566 | 24.0 MB |
-| thinking blocks | 70,643 | **0 B — text is stripped on disk**, only `signature` survives |
+| thinking blocks | 70,643 | **0 B: the text is stripped on disk**, only `signature` survives |
 | `tool_use` inputs | 137,413 | 45.1 MB (Bash is 122,091 of them) |
 | tool results | 143,553 | 438.3 MB |
 
-FTS5 prototypes over that corpus:
+What still matters of it:
 
-| indexed | rows | text | index | build |
-|---|---|---|---|---|
-| prose (user + assistant) | 30,891 | 32.5 MB | **60.3 MB** | 6.1 s |
-| prose + Bash command strings | 152,983 | 67.4 MB | **124.8 MB** | 7.2 s |
+- **Thinking text is not on disk**, so nothing can search Claude's reasoning.
+- **A common word matches 99% of sessions** (`review`: 2,700 of 2,728), so a search over the
+  text needs an order, not only a filter.
+- **File paths say little about what a session did**: 89% of tool calls are Bash. Its command
+  strings are the honest record.
+- **A text index was affordable but is not needed.** SQLite's FTS5 over the prose took 60 MB
+  and 6 s to build. Scanning the files finds the first hit in 5 ms (§13.4) and keeps no second copy
+  of the prompts. If one is ever added: FTS5 takes a query language, not a string, and
+  `YIG-2363`, `100%` or `c++` throw unless every term is quoted.
 
-Query latency on the prototype: **0–15 ms**, including `COUNT(DISTINCT session_id)`
-across the whole index. Selectivity is the interesting number:
+### 10.2 The two jobs *(confirmed with Yi, 2026-09-15)*
 
-| query | matching sessions |
-|---|---|
-| `review` | 2,700 / 2,728 (99%) |
-| `rate limit` | 47 (2%) |
-| `wal checkpoint` | 1 (0%) |
+- **Review**: find a session, then read what it did.
+- **Token-usage investigation**: which requests grew the context, and what was in them.
 
-Six consequences, each of which forces part of the design:
-
-1. **Prose is small.** 32.5 MB of it. Full-content search costs ~60 MB beside a 105 MB
-   index and 6 s of build time. There is no reason not to have it.
-2. **Tool results are 93% of the bytes and almost none of the recall value.** Nobody
-   searches for a directory listing. They are never indexed by default.
-3. **Thinking text is not on disk.** Any feature premised on searching Claude's reasoning
-   is impossible, not merely unbuilt. Don't promise it.
-4. **A common word matches 99% of sessions.** This is the finding that reshapes the
-   feature: once content is searchable, search stops being a filter and becomes a
-   *ranking* problem. A box that returns 2,700 rows has answered nothing.
-5. **Raw input cannot be handed to FTS5.** Of eight ordinary strings, five throw:
-   `YIG-2363` → `no such column: 2363`, `100%` → `syntax error near "%"`, likewise
-   `c++`, `foo:bar`, `(broken`. MATCH takes a query language, not a string. Every term
-   must be quoted on the way in, which means **the query language has to be ours.**
-6. **File-path facets are thin here.** Only 3,784 distinct (session, file) pairs, because
-   89% of tool calls are Bash — files get touched by `cat` and `sed`, not by `Read`. The
-   honest record of what a session *did* is the Bash command string, not a path list.
-
-### 10.2 The two jobs — confirmed with Yi, 2026-09-15
-
-This tool is used for exactly two things. Both were stated directly; neither is triage,
-and **"what's stuck or failing right now" is explicitly not a goal.** Design against
-these two and nothing else:
-
-**Review** — reading back what a session actually did. Wants to *find* the session, then
-*read* it. Finding is ranked recall: "where's the session where I fixed the WAL checkpoint
-thing?" Today finding is **impossible**, because no message text is indexed — and for
-`multica` sessions doubly so, since their `first_prompt` is a harness preamble ending in a
-UUID, identical across thousands of rows. Reading is **also impossible**: the detail panel
-shows metrics, a context plot and an agents table, and *not one line of message content*.
-
-**Token-usage investigation** — why did this session burn what it burned. Wants
-attribution: which requests grew the context, and what was in them. Today the context plot
-shows exactly *when* context grew and never *what* grew it, which leaves the investigation
-one click short of its answer every time.
-
-The two jobs converge on the same missing primitive, and it is not a better search box:
-**messages are not in the product at all.** §11 specifies that layer; search, review and
-attribution are three views over it. Ranked search (§10.5) still matters, but it is the
-*entry point* to review, not the feature — which is why the staging in §10.9 changed.
-
-### 10.3 What I'd want as the person using this
-
-Concretely, the things I would try and expect to work:
-
-- Type `review pr` and match "Review the PR" — **terms AND, not one substring.**
-- Type `enrich` and find `enriched_title` — measured: 5 hits exact, 68 with a prefix. The
-  last term gets an implicit `*` while typing.
-- Type `YIG-2363` and get that issue's sessions, with no thought about hyphens.
-- Search `rate limit`, see 47 sessions ranked, each with the sentence that matched — and
-  see at a glance that 47 is a useful answer while `review`'s 2,700 is not.
-- Click a result and land **at that moment in the session**, not at the top of it.
-- Search `cost:>1 last:7d` and get an exhaustive sortable table, not a ranked list.
-- Hit ⌘K from anywhere and jump to a session by name.
-- Reload the page, or send someone the URL, and still have my query.
-- Search inside one session and see the hits as ticks on the timeline that's already there.
-- Get told when a query found nothing *in the current date window* but would find things
-  outside it — with one click to widen. The date preset silently ANDs with the search
-  today, which reads as "no such session" when it means "not this week."
-
-### 10.4 The query language
-
-Principles: bare words always work; syntax is never required; every term is quoted before
-it reaches FTS5 (§10.1 fact 5); nothing the user types can produce a SQL error.
-
-```
-review pr                 both terms, ranked, prefix on the last while typing
-"review pr"               exact phrase
-review -draft             negation
-review OR audit           explicit disjunction, parenthesable
-group:ace cost:>1         facets: filter mode, exhaustive
-in:command tsx            restrict prose terms to one stream
-last:7d  after:2026-09-01 date window, subsumes the preset tabs
-```
-
-Facet vocabulary, all backed by columns that already exist: `group:` `cwd:` `branch:`
-`model:` `title:` `id:` `effort:`, `is:live` `is:error` `has:agents` `is:subagent`,
-`cost:>N` `ctx:>80%` `turns:>N` `calls:>N`, `after:` `before:` `last:`, and from the
-indexed streams `in:prompt|assistant|command`, `tool:Bash`, `cmd:git`.
-
-**The preset tabs write into the box.** `7d` puts `last:7d` in the query. One visible
-representation of the filter state, no invisible AND — which is the bug behind §10.3's
-last bullet.
-
-### 10.5 The result model
-
-Prose hits are messages; the table lists sessions. Results are therefore **sessions ranked
-by their best matching message**, carrying the snippet and the hit count, expandable to the
-individual hits, each hit deep-linking to its timestamp in the session.
-
-- **Ranking**: bm25 over prose, boosted when the match is in the title, cwd or first
-  prompt, and decayed by age. The boost is what keeps a session *titled* "Review PR …"
-  above one that said "review" once in passing — and with 99%-selective words, ranking is
-  the only thing standing between the user and a useless answer.
-- **Grouping** per session, so one chatty session can't flood the list. Measured at 8 ms.
-- **Counts always**: "1,240 messages in 312 sessions" tells the user whether to refine.
-- **Two presentations**: facet-only queries render the familiar exhaustive table; queries
-  with prose terms render ranked cards with snippets; mixed queries filter, then rank.
-  Ranking must never silently drop rows in filter mode — triage depends on completeness.
-
-### 10.6 Search as a lens, not a widget
-
-Once a query is a parsed object rather than a string, the same object can drive
-`/api/stats`: "cost over time, for sessions matching `rate limit`". Every chart in the
-Overview becomes conditional on the current query. That is the difference between a table
-with a filter box and a tool for asking questions about your own usage — and it is the
-reason to build the parser properly rather than bolting terms onto a `LIKE`.
-
-The same parser also serves a per-session box in the detail panel, scoped to one session,
-rendering hits as ticks on the existing timeline SVG with n/N navigation.
-
-### 10.7 Index schema
-
-```sql
-CREATE VIRTUAL TABLE msg_fts USING fts5(
-  text,
-  session_id UNINDEXED, agent_id UNINDEXED, role UNINDEXED,
-  ts UNINDEXED, source_file UNINDEXED,
-  tokenize = "unicode61 remove_diacritics 2 tokenchars '-_/.'"
-);
-```
-
-- `tokenchars` keeps `YIG-2363`, `snake_case` and `src/server/paths.ts` as single tokens.
-- Populated inside the indexer's existing per-line loop — it already parses every record,
-  so this is not a second pass over 1.9 GB.
-- `role` is `user | assistant | command`. Rows: user prompts, assistant text, Bash command
-  strings, Agent descriptions. **Never tool results.**
-- `source_file` exists so incremental reindex can delete a file's rows and reinsert them,
-  which is exactly how the `request` table is already pruned on a changed file. The
-  mtime-polling sweep drives it (not chokidar — see HANDOFF, it dies on ~1,900 dirs).
-- `INSERT INTO msg_fts(msg_fts) VALUES('optimize')` after a bulk build.
-- Config tier `search.index`: `prose` (60 MB) | `prose+commands` (125 MB) | `off`.
-  Defaults to `prose`; the sizes are measured (§10.1), so document them in
-  `config.example.json` rather than making the user discover them.
-- Substring-inside-a-token is impossible with this tokenizer (`heckpoint` finds nothing).
-  That is what `LIKE` does today, so **metadata keeps its `LIKE` path** — FTS for prose,
-  `LIKE` for cwd/title/id. A `trigram` index over metadata is the upgrade if that ever
-  proves too coarse.
-
-### 10.8 Risks
-
-- **The index becomes as sensitive as `~/.claude`.** It will hold the full text of every
-  prompt and reply outside the directory it came from. §7 already binds to 127.0.0.1 with
-  no auth and no outbound calls; this raises the stakes on all three. `openDb`
-  creates the state dir `0700` and keeps the database files `0600`.
-- **Ranking is where this feature will be judged**, and it is the part with no obviously
-  correct answer. Tune it against real queries on the real corpus, not synthetic ones.
-
-### 10.9 Stages
-
-Reordered 2026-09-15 once the two real jobs were known (§10.2). The message layer (§11)
-comes first: it is the prerequisite for both jobs, and the search stages are cheap once it
-exists.
-
-- **S0 — the message layer and token attribution (§11).** Serves both jobs directly, and
-  is the thing the product is currently missing. Do this first.
-- **S1 — the box, done right.** Query parser (terms, phrases, negation, facets over
-  existing columns), per-term quoting, prefix-while-typing, presets writing into the box,
-  query in the URL, `/` and Esc, match highlighting, honest zero-result state. No new
-  tables, so it can land in parallel with S0.
-- **S2 — content search.** `msg_fts` over prose, ranked session results with snippets,
-  ⌘K palette. Turns "find the session" from impossible into one keystroke, which is the
-  front half of review.
-- **S3 — within-session.** Per-session search wired to the context plot and timeline;
-  Bash commands indexed, `cmd:`/`tool:` facets. The back half of review.
-- **S4 — query as lens.** The Overview charts take the same parsed query — "cost over
-  time, for sessions matching X". This is token investigation at corpus scale, so it
-  ranks higher for Yi than its number suggests.
+"What is stuck or failing right now" was explicitly not a goal then.
 
 ## 11. The message layer (specified 2026-09-15, built differently, see §13)
 
@@ -1033,8 +865,7 @@ CREATE TABLE message (
 
 ~580k rows for this corpus at roughly 40 B each — about 25 MB, against 1.9 GB of
 transcripts left on disk where they already are. Reading a message is a seek and one
-`JSON.parse`. The FTS table of §10.7 stays separate and holds only prose (32.5 MB → 60 MB),
-because search needs tokens and review needs bytes, and those are different jobs.
+`JSON.parse`. A text index for search would be separate.
 
 This also keeps the **read-only, no-duplication** posture: the tool continues to be an
 index over `~/.claude`, not a second copy of it.
@@ -1069,11 +900,10 @@ message. This is the feature that makes the tool usable for its most common job.
 **Investigation.** Under the context plot, a breakdown of the session's intake by tool and
 by individual call, sorted by cost, with the worst offenders named: *"this Read added
 138k tokens."* Clicking one jumps to it. Corpus-wide, the same aggregate answers "which
-tools cost me the most this week" — and that is the §10.9 S4 lens, which is why S4 matters
-more here than its position suggests.
+tools cost me the most this week".
 
-**Search.** Hits are messages, so a result can deep-link to a moment (§10.5) rather than
-to a session, and within-session hits become ticks on the timeline (§10.9 S3).
+**Search.** Hits are messages, so a result can deep-link to a moment rather than to a
+session.
 
 ### 11.5 Risks
 
