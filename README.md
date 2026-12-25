@@ -9,6 +9,8 @@ in the default configuration.
 
 ## Quick start
 
+Needs Node 26 or later. With nvm, `nvm install` picks the version in `.nvmrc`.
+
 ```bash
 npm install
 npm start          # builds the UI, indexes, serves http://127.0.0.1:7788
@@ -33,12 +35,11 @@ To have the viewer start at login and stay up, install it as a LaunchAgent:
 
 The plist is **generated at install time** and never committed, since it holds
 machine-specific paths. It runs `launchd/run.sh`, which finds `node` each time it starts
-(nvm's `default` alias if nvm is installed, otherwise `node` on `PATH`), so a patch or
-minor Node upgrade that removes the old version doesn't break the agent. The installer
-builds dependencies with that same `node`, whatever your shell has active. If you switch
-the nvm default to a different Node **major**, re-run the installer:
-`better-sqlite3` is a native module built for one major version. `KeepAlive` is on, so
-launchd restarts the process if it ever dies (throttled to once per 30s).
+(the version in `.nvmrc` if nvm is installed, otherwise `node` on `PATH`), so a patch or
+minor Node upgrade that removes the old version doesn't break the agent. nvm's `default`
+is left alone, and a Node older than `.nvmrc` is refused with a message. The installer
+builds dependencies with that same `node`, whatever your shell has active. `KeepAlive` is
+on, so launchd restarts the process if it ever dies (throttled to once per 30s).
 
 **After updating the repo, re-run the installer** — a `git pull` changes both the server
 and the built UI, and only `install.sh` rebuilds the UI:

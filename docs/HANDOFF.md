@@ -160,7 +160,7 @@ Measured 2026-09-15 for the search spec (`design.md` §10.1, reproduce with
 
 ## Environment
 
-- macOS (darwin 25.6), Node **v24.15.0**, npm 11.12.1, `tsx` installed globally, `uv`
+- macOS (darwin 25.6), Node 26 (`.nvmrc`), `tsx` installed globally, `uv`
   available. **No `bun`.**
 - `tsx` uses a CJS transform by default — top-level `await` needs a `.mts` extension.
 - Yi's global conventions live in `~/.claude/CLAUDE.md`. The ones that bite here:

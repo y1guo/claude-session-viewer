@@ -46,7 +46,7 @@ stays until Yi decides otherwise. §8 lists what is open.
 
 ## Stack
 
-TypeScript end to end. Node 22 or later + Hono, SQLite via `better-sqlite3`, Vite + React.
+TypeScript end to end. Node 26 (`.nvmrc`) + Hono, SQLite via `better-sqlite3`, Vite + React.
 Lists, charts and the timeline are hand-rolled, with no table or chart library. Changes are
 found by polling; do not add a recursive file watcher (see the traps in `docs/HANDOFF.md`).
 No `bun` on this machine. `tsx` needs `.mts` for top-level `await`.

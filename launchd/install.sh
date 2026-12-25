@@ -51,16 +51,15 @@ STDERR_LOG="$LOG_DIR/launchd.err.log"
 LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
 PLIST_DEST="$LAUNCH_AGENTS_DIR/$LABEL.plist"
 
-# PATH baked into the plist. run.sh prepends nvm's default node when nvm exists;
+# PATH baked into the plist. run.sh prepends the .nvmrc version when nvm exists;
 # $NODE_DIR is the fallback for non-nvm installs (Volta, a custom prefix, ...).
 # Homebrew is included so an optional enricher command (see config.example.json) is
 # findable; without it the enricher silently no-ops.
 PLIST_PATH_VALUE="$NODE_DIR:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 NVM_DIR_VALUE="${NVM_DIR:-$HOME/.nvm}"
 
-# Build with the node the agent will run, not the one active in this shell: npm ci
-# compiles better-sqlite3 for one Node major, so a shell on another version (an
-# .nvmrc, `nvm use 22`) would leave the agent crash-looping on load. Ask run.sh
+# Build with the node the agent will run, not the one active in this shell: a native
+# module built for another Node could leave the agent crash-looping on load. Ask run.sh
 # under launchd's environment so the two resolutions cannot drift apart.
 AGENT_NODE="$(env -i HOME="$HOME" PATH="$PLIST_PATH_VALUE" NVM_DIR="$NVM_DIR_VALUE" \
   /bin/bash "$RUN_SH" --print-node)" || exit 1
