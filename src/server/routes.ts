@@ -2,10 +2,10 @@ import { Hono } from "hono";
 import type { Config } from "./config.js";
 import { contextLimitFor, loadConfig } from "./config.js";
 import type { DB } from "./db.js";
-import { getBoilerplate, getMeta } from "./db.js";
+import { getBoilerplate, getMeta, sessionsById } from "./db.js";
 import { readLiveSessions, statusFor } from "./live.js";
 import { sumCost } from "../shared/cost.js";
-import { computeStats, type Bucket } from "./stats.js";
+import { computeStats } from "./stats.js";
 import { titleFor, type TitleContext } from "./title.js";
 import type {
   AgentRow,
@@ -21,6 +21,7 @@ import type {
   TimelineSession,
   UiConfig,
 } from "../shared/types.js";
+import type { Bucket } from "../shared/stats.js";
 
 interface SessionRecord {
   session_id: string;
@@ -114,23 +115,13 @@ function rowContext(db: DB): RowContext {
   };
 }
 
-/** SQLite caps bound parameters, so read rows by id in chunks. */
-function sessionsById(db: DB, ids: string[]): SessionRecord[] {
-  const out: SessionRecord[] = [];
-  for (let i = 0; i < ids.length; i += 500) {
-    const slice = ids.slice(i, i + 500);
-    out.push(...(db.prepare(`SELECT * FROM session WHERE session_id IN (${slice.map(() => "?").join(",")})`).all(...slice) as SessionRecord[]));
-  }
-  return out;
-}
-
 /** Parents, their parents and so on, of `rows`, leaving out sessions already in `rows`. */
 function ancestorsOf(db: DB, rows: SessionRecord[]): SessionRecord[] {
   const seen = new Set(rows.map((r) => r.session_id));
   const out: SessionRecord[] = [];
   for (let level = rows; level.length > 0; ) {
     const missing = [...new Set(level.map((r) => r.parent_session_id))].filter((id): id is string => id !== null && !seen.has(id));
-    level = sessionsById(db, missing);
+    level = sessionsById<SessionRecord>(db, "*", missing);
     for (const id of missing) seen.add(id); // including deleted transcripts, or a cycle
     out.push(...level);
   }
@@ -467,7 +458,7 @@ export function createRoutes(db: DB): Hono {
 
     const ctx = rowContext(db);
     const session = toRow(rec, ctx);
-    const parent = rec.parent_session_id ? sessionsById(db, [rec.parent_session_id])[0] : undefined;
+    const parent = rec.parent_session_id ? sessionsById<SessionRecord>(db, "*", [rec.parent_session_id])[0] : undefined;
     const children = db
       .prepare("SELECT * FROM session WHERE parent_session_id = ? ORDER BY started_at")
       .all(id) as SessionRecord[];

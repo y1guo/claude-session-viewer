@@ -29,6 +29,7 @@ import {
   repriceRequests,
   resetAccumulators,
   restoreTitles,
+  sessionsById,
   setMeta,
 } from "./db.js";
 
@@ -382,25 +383,7 @@ function subagentFiles(mainTranscript: string): string[] {
 /** Group labels are stored so SQL can filter on them; recompute when config changes. */
 export function applyGroups(db: DB, cfg: Config, only?: Set<string>): void {
   const stmt = db.prepare("UPDATE session SET project_group = ? WHERE session_id = ?");
-  const apply = (rows: { session_id: string; cwd: string | null }[]): void => {
-    for (const row of rows) stmt.run(groupFor(row.cwd, cfg), row.session_id);
-  };
-
-  if (!only) {
-    apply(db.prepare("SELECT session_id, cwd FROM session").all() as { session_id: string; cwd: string | null }[]);
-    return;
-  }
-  if (only.size === 0) return;
-
-  // SQLite caps bound parameters (999 by default), so read the ids in chunks.
-  const ids = [...only];
-  const CHUNK = 500;
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    const slice = ids.slice(i, i + CHUNK);
-    apply(
-      db
-        .prepare(`SELECT session_id, cwd FROM session WHERE session_id IN (${slice.map(() => "?").join(",")})`)
-        .all(...slice) as { session_id: string; cwd: string | null }[],
-    );
-  }
+  type Row = { session_id: string; cwd: string | null };
+  const rows = only ? sessionsById<Row>(db, "session_id, cwd", [...only]) : (db.prepare("SELECT session_id, cwd FROM session").all() as Row[]);
+  for (const row of rows) stmt.run(groupFor(row.cwd, cfg), row.session_id);
 }

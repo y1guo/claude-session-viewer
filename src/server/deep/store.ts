@@ -1,6 +1,7 @@
-import Database from "better-sqlite3";
-import { chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import type Database from "better-sqlite3";
+import { statSync } from "node:fs";
+import { join } from "node:path";
+import { openFile } from "../db.js";
 import { stateDir } from "../paths.js";
 import type { Target } from "../indexer.js";
 import { TranscriptParser, type Batch } from "./parser.js";
@@ -67,11 +68,7 @@ const PER_FILE = TABLES.filter((t) => t !== "file");
 export const deepDbPath = (): string => join(stateDir(), "deep.db");
 
 export function openDeepDb(path: string): DeepDb {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  const db = new Database(path);
-  for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) chmodSync(file, 0o600);
-  db.pragma("journal_mode = WAL");
-  db.pragma("synchronous = NORMAL");
+  const db = openFile(path);
   // Two services can share the folder, so only one of them may rebuild it.
   db.transaction(() => {
     if (db.pragma("user_version", { simple: true }) === SCHEMA_VERSION) return;

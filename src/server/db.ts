@@ -148,7 +148,8 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE boilerplate (line TEXT PRIMARY KEY, sessions INTEGER NOT NULL);
 `;
 
-export function openDb(path: string): DB {
+/** Open a database that only this user can read. */
+export function openFile(path: string): DB {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const db = new Database(path);
   // It holds prompt text, which ~/.claude keeps private to the user. SQLite gives new side
@@ -156,7 +157,11 @@ export function openDb(path: string): DB {
   for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) chmodSync(file, 0o600);
   db.pragma("journal_mode = WAL");
   db.pragma("synchronous = NORMAL");
+  return db;
+}
 
+export function openDb(path: string): DB {
+  const db = openFile(path);
   const version = (db.pragma("user_version", { simple: true }) as number) ?? 0;
   if (version !== SCHEMA_VERSION) {
     carryTitles(db);
@@ -210,6 +215,16 @@ export function restoreTitles(db: DB): void {
       DROP TABLE carried_${column};
     `);
   }
+}
+
+/** Rows of `session` by id, read in chunks because SQLite caps bound parameters. */
+export function sessionsById<T>(db: DB, columns: string, ids: string[]): T[] {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += 500) {
+    const slice = ids.slice(i, i + 500);
+    out.push(...(db.prepare(`SELECT ${columns} FROM session WHERE session_id IN (${slice.map(() => "?").join(",")})`).all(...slice) as T[]));
+  }
+  return out;
 }
 
 export interface FileState {

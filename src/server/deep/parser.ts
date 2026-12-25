@@ -1,5 +1,5 @@
 import type { DeepEvent, RebuildCause } from "../../shared/deep.js";
-import { SYNTHETIC_MODEL, usageOf } from "../parse.js";
+import { isRealPrompt, num, SYNTHETIC_MODEL, usageOf } from "../parse.js";
 import { unwrapPrompt } from "../prompt.js";
 import { createHash } from "node:crypto";
 import { closeSync, openSync, readSync } from "node:fs";
@@ -60,8 +60,18 @@ export interface Batch {
 
 interface Block { type?: string; text?: string; thinking?: string; id?: string; name?: string; input?: unknown; tool_use_id?: string; content?: unknown; is_error?: boolean }
 interface Message { role: string; content: unknown }
-/* eslint-disable-next-line @typescript-eslint/no-explicit-any */
 type Rec = Record<string, any>;
+
+export function readLine(fd: number, off: number, len: number): string {
+  const buf = Buffer.allocUnsafe(len);
+  let got = 0;
+  while (got < len) {
+    const n = readSync(fd, buf, got, len - got, off + got);
+    if (n <= 0) break;
+    got += n;
+  }
+  return buf.toString("utf8", 0, got);
+}
 
 /** JSON with keys sorted at every level, which is what Claude Code hashes a message as. */
 function canonical(v: unknown): string {
@@ -161,10 +171,6 @@ export function kindOf(r: Rec): string {
   return type;
 }
 
-/** Prompts a person or program sent, not the automatic messages Claude Code adds. */
-export const isRealPrompt = (r: Rec): boolean =>
-  Boolean(r.promptSource) && r.isMeta !== true && r.promptSource !== "system" && r.origin?.kind !== "task-notification";
-
 /** What an attachment loaded, by name, when Claude Code recorded one. */
 function loadsOf(a: Rec, rendered: number): [name: string, chars: number][] {
   const length = (v: unknown): number => (typeof v === "string" ? v.length : 0);
@@ -181,7 +187,6 @@ function loadsOf(a: Rec, rendered: number): [name: string, chars: number][] {
 }
 
 const textOf = (content: unknown): string => blocksOf(content).filter((b) => b.type === "text" && b.text).map((b) => b.text!).join("\n");
-const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 
 interface PendingRow { n: number; off: number; len: number; msg: Message | null; run: number; id: string | null; hashed: boolean }
 /** The messages of a request: what it kept of the one before, and its own. -1 stands for one that is not in the transcript. */
@@ -411,10 +416,8 @@ export class TranscriptParser {
   }
 
   private reread(fd: number, p: PendingRow): Message | null {
-    const buf = Buffer.allocUnsafe(p.len);
-    readSync(fd, buf, 0, p.len, p.off);
     try {
-      return (JSON.parse(buf.toString("utf8")) as { message: Message }).message;
+      return (JSON.parse(readLine(fd, p.off, p.len)) as { message: Message }).message;
     } catch {
       return null;
     }

@@ -1,6 +1,7 @@
+import type { Config } from "../config.js";
 import type { DB } from "../db.js";
 import type { SetupItem, SetupResponse } from "../../shared/deep.js";
-import { contextOf, copies, setupPrice, splitCost, sum, type CallDbRow, type Config } from "./calls.js";
+import { contextOf, copies, setupPrice, splitCost, sum, type CallDbRow } from "./calls.js";
 import type { DeepDb } from "./store.js";
 
 /** What was in the context before anyone said a word, and whether it was ever used. */

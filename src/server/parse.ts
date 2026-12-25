@@ -119,7 +119,6 @@ export const SYNTHETIC_MODEL = "<synthetic>";
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
 
 /** What an `assistant` record says about its call: everything that is priced, and the effort. */
-/* eslint-disable-next-line @typescript-eslint/no-explicit-any */
 export function usageOf(rec: any): Omit<ParsedRequest, "messageId" | "ts" | "stopReason" | "serviceTier"> {
   const u = rec.message?.usage ?? {};
   const inputTokens = num(u.input_tokens);
@@ -144,7 +143,12 @@ export function usageOf(rec: any): Omit<ParsedRequest, "messageId" | "ts" | "sto
   };
 }
 
-const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+export const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+
+/** Prompts a person or program sent, not the automatic messages Claude Code adds. */
+export const isRealPrompt = (r: Pick<Record_, "promptSource" | "isMeta" | "origin">): boolean =>
+  // Background-task reports are automatic even when they arrive as "sdk".
+  Boolean(r.promptSource) && r.isMeta !== true && r.promptSource !== "system" && r.origin?.kind !== "task-notification";
 
 /** The text of a message's `content`, which is a string or a block array. */
 function textOf(content: unknown): string | null {
@@ -273,8 +277,7 @@ export function parseFile(path: string, fromOffset: number, priorLastTs: number 
         // Records without promptSource are tool results, not turns. SDK sessions use
         // "sdk"; filtering to "typed" would report 0 turns for all of them.
         if (rec.promptSource) {
-          // Background-task reports are automatic even when they arrive as "sdk".
-          const injected = rec.isMeta === true || rec.promptSource === "system" || rec.origin?.kind === "task-notification";
+          const injected = !isRealPrompt(rec);
           if (!injected) delta.turnIds.push(rec.uuid ?? null);
           if (injected ? delta.introPrompt === null : delta.firstPrompt === null) {
             const t = textOf(rec.message?.content);

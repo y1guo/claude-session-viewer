@@ -2,13 +2,6 @@
 
 export type Bucket = "hour" | "day" | "week" | "month";
 
-export interface StatsQuery {
-  from: number | null;
-  to: number | null;
-  group: string | null;
-  bucket: Bucket;
-}
-
 export interface TokenTotals {
   apiCalls: number;
   inputTokens: number;

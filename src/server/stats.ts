@@ -1,8 +1,13 @@
 import { sumCost } from "../shared/cost.js";
 import type { DB } from "./db.js";
-import type { Bucket, StatsQuery, StatsResponse, TokenTotals } from "../shared/stats.js";
+import type { Bucket, StatsResponse, TokenTotals } from "../shared/stats.js";
 
-export type { Bucket, StatsQuery, StatsResponse, TokenTotals };
+interface StatsQuery {
+  from: number | null;
+  to: number | null;
+  group: string | null;
+  bucket: Bucket;
+}
 
 /** SQLite strftime pattern per bucket, evaluated in local time. */
 const BUCKET_FORMAT: Record<Bucket, string> = {
@@ -14,7 +19,6 @@ const BUCKET_FORMAT: Record<Bucket, string> = {
 
 interface RawRow {
   key: string;
-  first_ts: number;
   calls: number;
   input_tokens: number;
   cache_read: number;
@@ -23,24 +27,14 @@ interface RawRow {
   cost_usd: number | null;
 }
 
-const EMPTY = (): TokenTotals => ({
-  apiCalls: 0,
-  inputTokens: 0,
-  cacheRead: 0,
-  cacheCreation: 0,
-  outputTokens: 0,
-  costUsd: null,
+const totalsOf = (row: RawRow): TokenTotals => ({
+  apiCalls: row.calls,
+  inputTokens: row.input_tokens,
+  cacheRead: row.cache_read,
+  cacheCreation: row.cache_creation,
+  outputTokens: row.output_tokens,
+  costUsd: row.cost_usd,
 });
-
-/** Fold one row into a running total, keeping cost null until something prices. */
-function accumulate(into: TokenTotals, row: RawRow): void {
-  into.apiCalls += row.calls;
-  into.inputTokens += row.input_tokens;
-  into.cacheRead += row.cache_read;
-  into.cacheCreation += row.cache_creation;
-  into.outputTokens += row.output_tokens;
-  into.costUsd = sumCost([into.costUsd, row.cost_usd]);
-}
 
 export function computeStats(db: DB, q: StatsQuery): StatsResponse {
   const where: string[] = [];
@@ -79,48 +73,38 @@ export function computeStats(db: DB, q: StatsQuery): StatsResponse {
        ${clause}
        GROUP BY key ORDER BY first_ts`,
     )
-    .all(...args) as RawRow[];
+    .all(...args) as (RawRow & { first_ts: number })[];
 
   const modelRows = db
     .prepare(
-      `SELECT COALESCE(r.model,'unknown') AS key, MIN(r.ts) AS first_ts, ${agg}
-       FROM request r JOIN session s ON s.session_id = r.session_id
-       ${clause} GROUP BY r.model`,
-    )
-    .all(...args) as RawRow[];
-
-  const groupRows = db
-    .prepare(
-      `SELECT COALESCE(s.project_group,'unknown') AS key, MIN(r.ts) AS first_ts, ${agg}
+      `SELECT COALESCE(r.model,'unknown') AS key, ${agg}
        FROM request r JOIN session s ON s.session_id = r.session_id
        ${clause} GROUP BY key`,
     )
     .all(...args) as RawRow[];
 
-  // --- fold into the shapes the UI wants ---
-  const totals = EMPTY();
-  const buckets = new Map<string, TokenTotals & { start: number; label: string; sessions: number }>();
-  for (const row of bucketRows) {
-    accumulate(totals, row);
-    const existing = buckets.get(row.key) ?? { ...EMPTY(), start: row.first_ts, label: row.key, sessions: 0 };
-    accumulate(existing, row);
-    existing.start = Math.min(existing.start, row.first_ts);
-    buckets.set(row.key, existing);
-  }
+  const groupRows = db
+    .prepare(
+      `SELECT COALESCE(s.project_group,'unknown') AS key, ${agg}
+       FROM request r JOIN session s ON s.session_id = r.session_id
+       ${clause} GROUP BY key`,
+    )
+    .all(...args) as RawRow[];
 
-  const byModel = new Map<string, TokenTotals & { model: string }>();
-  for (const row of modelRows) {
-    const existing = byModel.get(row.key) ?? { ...EMPTY(), model: row.key };
-    accumulate(existing, row);
-    byModel.set(row.key, existing);
-  }
-
-  const byGroup = new Map<string, TokenTotals & { group: string; sessions: number }>();
-  for (const row of groupRows) {
-    const existing = byGroup.get(row.key) ?? { ...EMPTY(), group: row.key, sessions: 0 };
-    accumulate(existing, row);
-    byGroup.set(row.key, existing);
-  }
+  // --- the shapes the UI wants ---
+  const total = (of: (row: RawRow) => number): number => bucketRows.reduce((n, row) => n + of(row), 0);
+  const totals: TokenTotals = {
+    apiCalls: total((r) => r.calls),
+    inputTokens: total((r) => r.input_tokens),
+    cacheRead: total((r) => r.cache_read),
+    cacheCreation: total((r) => r.cache_creation),
+    outputTokens: total((r) => r.output_tokens),
+    // Null until something has a price.
+    costUsd: sumCost(bucketRows.map((r) => r.cost_usd)),
+  };
+  const buckets = new Map(bucketRows.map((row) => [row.key, { ...totalsOf(row), start: row.first_ts, label: row.key, sessions: 0 }]));
+  const byModel = modelRows.map((row) => ({ ...totalsOf(row), model: row.key }));
+  const byGroup = new Map(groupRows.map((row) => [row.key, { ...totalsOf(row), group: row.key, sessions: 0 }]));
 
   // Session-scoped counts use the session's own activity window, not per-request rows.
   const sWhere: string[] = [];
@@ -165,17 +149,15 @@ export function computeStats(db: DB, q: StatsQuery): StatsResponse {
     if (entry) entry.sessions = row.n;
   }
 
-  const heatmap = (
-    db
-      .prepare(
-        `SELECT CAST(strftime('%w', r.ts/1000, 'unixepoch', 'localtime') AS INTEGER) AS day,
-                CAST(strftime('%H', r.ts/1000, 'unixepoch', 'localtime') AS INTEGER) AS hour,
-                COUNT(*) AS apiCalls
-         FROM request r JOIN session s ON s.session_id = r.session_id
-         ${clause} GROUP BY day, hour`,
-      )
-      .all(...args) as { day: number; hour: number; apiCalls: number }[]
-  ).filter((h) => h.day !== null && h.hour !== null);
+  const heatmap = db
+    .prepare(
+      `SELECT CAST(strftime('%w', r.ts/1000, 'unixepoch', 'localtime') AS INTEGER) AS day,
+              CAST(strftime('%H', r.ts/1000, 'unixepoch', 'localtime') AS INTEGER) AS hour,
+              COUNT(*) AS apiCalls
+       FROM request r JOIN session s ON s.session_id = r.session_id
+       ${clause} GROUP BY day, hour`,
+    )
+    .all(...args) as StatsResponse["heatmap"];
 
   // Context distribution, in 25k buckets — enough resolution to see where you actually sit.
   const BUCKET_SIZE = 25_000;
@@ -202,8 +184,8 @@ export function computeStats(db: DB, q: StatsQuery): StatsResponse {
       activeSeconds: Math.round(sessionTotals.active),
       peakContext: sessionTotals.peak,
     },
-    buckets: [...buckets.values()].sort((a, b) => a.start - b.start),
-    byModel: [...byModel.values()].sort((a, b) => b.apiCalls - a.apiCalls),
+    buckets: [...buckets.values()],
+    byModel: byModel.sort((a, b) => b.apiCalls - a.apiCalls),
     byGroup: [...byGroup.values()].sort((a, b) => b.apiCalls - a.apiCalls).slice(0, 20),
     heatmap,
     contextHistogram: [...histogram.entries()]

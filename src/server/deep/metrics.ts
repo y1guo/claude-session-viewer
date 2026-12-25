@@ -1,6 +1,7 @@
+import type { Config } from "../config.js";
 import type { DB } from "../db.js";
 import type { MetricsResponse } from "../../shared/deep.js";
-import { contextOf, copies, redoOf, splitCost, type CallUse, type Config } from "./calls.js";
+import { contextOf, copies, redoOf, splitCost, type CallUse } from "./calls.js";
 import type { DeepDb } from "./store.js";
 
 /** The figures of the sessions list that need every call. A copied call counts once, as in `spendOf`. */

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { streamText } from "hono/streaming";
-import { closeSync, openSync, readSync } from "node:fs";
+import { closeSync, openSync } from "node:fs";
 import { contextLimitFor, loadConfig } from "../config.js";
 import type { DB } from "../db.js";
 import type { Target } from "../indexer.js";
@@ -12,23 +12,13 @@ import type {
 import { contextOf, copies, divide, localDay, redoOf, splitCost, sum, type CallDbRow, type FileRow } from "./calls.js";
 import type { Deep } from "./client.js";
 import { metricsOf } from "./metrics.js";
-import { nextList, oneLine, partsOf } from "./parser.js";
+import { nextList, oneLine, partsOf, readLine } from "./parser.js";
 import { scaleOf } from "./scale.js";
 import { setupOf } from "./setup.js";
 import { spendOf } from "./spend.js";
 import type { DeepDb } from "./store.js";
 
 const infoOf = (f: FileRow): FileInfo => ({ id: f.id, path: f.path, sessionId: f.session_id, agentId: f.agent_id, size: f.size, lines: f.lines });
-function readLine(fd: number, off: number, len: number): string {
-  const buf = Buffer.allocUnsafe(len);
-  let got = 0;
-  while (got < len) {
-    const n = readSync(fd, buf, got, len - got, off + got);
-    if (n <= 0) break;
-    got += n;
-  }
-  return buf.toString("utf8", 0, got);
-}
 
 /** One readable line about a record, built from its own fields. */
 function summarize(raw: string): string {
@@ -253,8 +243,8 @@ export function createDeepRoutes(index: DB, deep: Deep): Hono {
     const from = Number(c.req.query("from")) || to - 6 * 3_600_000;
     const ids = (index.prepare("SELECT session_id FROM session WHERE last_activity_at >= ?").pluck().all(from) as string[]);
     const live = [...readLiveSessions().keys()];
-    await freshen([...new Set([...live, ...ids])]);
     const want = new Set([...live, ...ids]);
+    await freshen([...want]);
     const lanes: Lane[] = [];
     for (const id of want) {
       const file = filesOf(db, id).find((f) => f.agent_id === null);
