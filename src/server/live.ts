@@ -11,8 +11,6 @@ interface LiveRecord {
   startedAt?: number;
   /** OS process start time as `ps` prints it — guards against PID reuse. */
   procStart?: string;
-  version?: string;
-  kind?: string;
   entrypoint?: string;
   name?: string;
   status?: "busy" | "idle";
@@ -112,10 +110,12 @@ export function readLiveSessions(): Map<string, LiveSession> {
   return result;
 }
 
+const RECENT_MS = 5 * 60_000;
+
 /** Sessions with no live process but very recent writes are shown as "recent". */
-export function statusFor(sessionId: string, lastActivityAt: number | null, live: Map<string, LiveSession>, recentMs = 5 * 60_000): LiveStatus {
+export function statusFor(sessionId: string, lastActivityAt: number | null, live: Map<string, LiveSession>): LiveStatus {
   const l = live.get(sessionId);
   if (l) return l.status;
-  if (lastActivityAt && Date.now() - lastActivityAt < recentMs) return "recent";
+  if (lastActivityAt && Date.now() - lastActivityAt < RECENT_MS) return "recent";
   return "ended";
 }

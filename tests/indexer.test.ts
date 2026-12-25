@@ -298,9 +298,7 @@ describe("indexOnce", () => {
     expect(row.last_activity_at).toBe(Date.parse("2026-09-01T10:05:00.000Z"));
   });
 
-  it("leaves last activity NULL rather than 0 when a session has no assistant record", () => {
-    // 0 would survive `COALESCE(last_activity_at, 0) >= from` and hide the session from
-    // every date filter; NULL sorts last instead.
+  it("dates a session by its prompt before any reply arrives", () => {
     writeFileSync(join(projectDir(), "sess-new.jsonl"), line(userTurn("sess-new", "2026-09-01T10:00:00.000Z", "just started")));
     indexOnce(db, defaultConfig);
     const row = db.prepare("SELECT last_activity_at FROM session WHERE session_id='sess-new'").get() as {

@@ -27,4 +27,4 @@ else
 fi
 
 echo "Done. Logs remain under ~/Library/Logs/claude-session-viewer/."
-echo "The index database remains at ~/.local/state/claude-session-viewer/index.db."
+echo "The index databases remain in ~/.local/state/claude-session-viewer/."

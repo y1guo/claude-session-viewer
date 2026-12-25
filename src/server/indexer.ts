@@ -1,7 +1,6 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, sep } from "node:path";
 import type { Config } from "./config.js";
-import { loadConfig } from "./config.js";
 import { groupFor } from "./group.js";
 import { parseFile } from "./parse.js";
 import { projectsDir } from "./paths.js";
@@ -63,16 +62,15 @@ interface AgentMeta {
  */
 export function findTranscripts(root: string): Target[] {
   const out: Target[] = [];
-  let entries: { name: string; parentPath: string; isFile(): boolean }[];
+  let entries: Dirent[];
   try {
-    entries = readdirSync(root, { recursive: true, withFileTypes: true }) as never;
+    entries = readdirSync(root, { recursive: true, withFileTypes: true });
   } catch {
     return out;
   }
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith(".jsonl")) continue;
-    const dir = entry.parentPath ?? root;
-    const target = describe(join(dir, entry.name));
+    const target = describe(join(entry.parentPath, entry.name));
     if (target) out.push(target);
   }
   return out;
@@ -314,7 +312,7 @@ function repriceAll(db: DB, cfg: Config): number {
  * Full sweep: stat every transcript, parse what changed, prune what disappeared.
  * Unchanged files cost one stat, so a repeat pass over ~6k files is a few hundred ms.
  */
-export function indexOnce(db: DB, cfg: Config = loadConfig()): IndexResult {
+export function indexOnce(db: DB, cfg: Config): IndexResult {
   const started = Date.now();
   const targets = findTranscripts(projectsDir());
   const known = getFileStates(db);
@@ -341,12 +339,11 @@ export function indexOnce(db: DB, cfg: Config = loadConfig()): IndexResult {
 /**
  * Index only the transcripts of currently-running sessions.
  *
- * Watching the whole tree is not viable: there are ~1,900 project directories and
- * chokidar v4 has no fsevents backend, so a recursive watch opens a descriptor per
- * directory and dies with EMFILE on macOS. Live sessions are the only ones changing
- * second to second, so poll those directly and leave the rest to the periodic sweep.
+ * They are the only ones changing second to second, so they are polled directly and the rest
+ * is left to the periodic sweep. A recursive watch is not viable: it can open a descriptor per
+ * directory, and with ~1,900 of them it dies with EMFILE on macOS.
  */
-export function indexSessions(db: DB, sessionIds: string[], cfg: Config = loadConfig()): IndexResult {
+export function indexSessions(db: DB, sessionIds: string[], cfg: Config): IndexResult {
   const started = Date.now();
   if (sessionIds.length === 0) return { scanned: 0, parsed: 0, removed: 0, ms: 0 };
 

@@ -27,14 +27,13 @@ export interface ModelPrice {
 }
 
 /**
- * Bump whenever `costOf`'s FORMULA changes (not the price table — that is fingerprinted
- * from its own values). Costs are stored in SQLite, so without this a change to the
- * multipliers below would leave every stored number silently computed under rules that
- * no longer exist. See indexer.pricingSignature.
+ * Bump whenever `costOf`'s FORMULA changes. Costs are stored in SQLite, so without this every
+ * stored number would silently stay computed under the old rules. The price table and the
+ * multipliers below need no bump: indexer.pricingSignature holds their values.
  */
 export const PRICING_REVISION = 3;
 
-/** Multipliers on the input price. Covered by PRICING_REVISION. */
+/** Multipliers on the input price. */
 export const CACHE_WRITE_5M_MULTIPLIER = 1.25;
 export const CACHE_WRITE_1H_MULTIPLIER = 2;
 export const CACHE_READ_MULTIPLIER = 0.1;

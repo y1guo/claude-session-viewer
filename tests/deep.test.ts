@@ -255,7 +255,6 @@ describe("the API", () => {
     expect(await owner()).toEqual(["s1"]);
     const columns = (index.pragma("table_info(request)") as { name: string; notnull: number; dflt_value: unknown; type: string }[]).filter((c) => c.notnull && c.dflt_value === null && !["message_id", "source_file"].includes(c.name));
     const add = index.prepare(`INSERT INTO request (message_id, source_file${columns.map((c) => `, ${c.name}`).join("")}) VALUES (?, ?${", ?".repeat(columns.length)})`);
-    index.pragma("foreign_keys = OFF");
     for (const n of [1, 2, 3, 4]) add.run(`s1-m${n}`, path("fork"), ...columns.map((c) => (c.type === "TEXT" ? "x" : 0)));
     expect(await owner()).toEqual(["fork"]);
   });
